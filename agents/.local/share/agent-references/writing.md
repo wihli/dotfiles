@@ -75,6 +75,10 @@ for a design choice, risk, dependency, or rollout decision the reviewer needs.
 Preserve the repository's required headings and fields. A heading usually needs
 one short paragraph, often one or two sentences.
 
+When the change has a Jira ticket, link it with a clickable link where the
+template expects it, or near the top when the template has no place for it. When
+there is no ticket, do not invent one.
+
 Explain what changes and why. Include a concrete example when it makes the
 behavior easier to understand. Include implementation detail only when it helps
 the reviewer assess the design. Use a table only when the comparison itself is
