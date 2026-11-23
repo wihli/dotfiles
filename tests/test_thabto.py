@@ -131,10 +131,11 @@ class ThabtoTests(unittest.TestCase):
         self.assertEqual((run / "task.md").read_text(), self.task.read_text())
         metadata = self.run_metadata()
         self.assertEqual(metadata["status"], "awaiting_synthesis")
-        self.assertEqual(metadata["schema"], 4)
+        self.assertEqual(metadata["schema"], 5)
+        self.assertEqual(metadata["mode"], "worktree")
         self.assertRegex(metadata["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertGreaterEqual(metadata["finished_at"], metadata["started_at"])
-        self.assertEqual(metadata["participants"], [
+        self.assertEqual([{k: p[k] for k in ("name", "harness", "model", "effort")} for p in metadata["participants"]], [
             {"name": "claude", "harness": "claude-code", "model": "test-claude", "effort": "high"},
             {"name": "codex", "harness": "codex", "model": "test-codex", "effort": "high"}])
         self.assertEqual(sorted(metadata["ring"]), ["claude", "codex"])
@@ -148,8 +149,11 @@ class ThabtoTests(unittest.TestCase):
                 self.assertEqual((record["outcome"], record["exit_code"]), ("answered", 0))
                 self.assertGreaterEqual(record["seconds"], 0)
                 self.assertGreaterEqual(record["finished_at"], record["started_at"])
+        key = json.loads((run / "blind/key.json").read_text())
         for provider, peer in (("claude", "codex"), ("codex", "claude")):
             attempt = (run / f"attempt/{provider}/prompt.md").read_text()
+            self.assertIn("empty scratch directory", attempt)
+            self.assertIn(str(self.workspace), attempt)
             self.assertNotIn("attempt answer", attempt)
             self.assertIn("Do not name your model, vendor, or harness", attempt)
             review = (run / f"review/{provider}/prompt.md").read_text()
@@ -166,7 +170,9 @@ class ThabtoTests(unittest.TestCase):
                 receipt = json.loads((folder / "stderr.log").read_text())
                 self.assertEqual(receipt["child"], "1")
                 self.assertEqual(receipt["claude_token"], provider == "claude")
-                self.assertEqual(Path(receipt["cwd"]), self.workspace)
+                # A workspace that is not a git repo gives each child its own scratch directory.
+                self.assertEqual(Path(receipt["cwd"]).resolve(), run / "scratch" / key_of(key, provider))
+                self.assertNotEqual(Path(receipt["cwd"]).resolve(), self.workspace)
                 self.assertNotIn("--output-schema", receipt["args"])
                 self.assertNotIn("--json-schema", receipt["args"])
         # The coordinator sees letters, not vendors; the key stays out of its prompt.
@@ -198,18 +204,20 @@ class ThabtoTests(unittest.TestCase):
         self.assertEqual(list(self.workspace.iterdir()), [])
         self.assertEqual(run.stat().st_mode & 0o777, 0o700)
 
-    def test_native_read_only_flags_and_model_selection_reach_fake_executables(self):
+    def test_native_flags_and_model_selection_reach_fake_executables(self):
         self.assertEqual(self.run_driver().returncode, 0)
         run = self.run_path()
         claude = json.loads((run / "attempt/claude/stderr.log").read_text())["args"]
         codex = json.loads((run / "attempt/codex/stderr.log").read_text())["args"]
-        self.assertEqual(claude[claude.index("--permission-mode") + 1], "plan")
-        self.assertEqual(claude[claude.index("--tools") + 1], "Read,Glob,Grep,WebFetch,WebSearch")
+        self.assertEqual(claude[claude.index("--permission-mode") + 1], "auto")
+        self.assertNotIn("--tools", claude)
         self.assertIn("--strict-mcp-config", claude)
-        self.assertEqual(codex[codex.index("--sandbox") + 1], "read-only")
+        self.assertNotIn("--sandbox", codex)  # --approve-for-me implies workspace-write and rejects --sandbox
+        self.assertIn("sandbox_workspace_write.network_access=true", codex)
+        self.assertIn("--approve-for-me", codex)
+        self.assertNotIn("--ask-for-approval", codex)
         self.assertIn("mcp_servers={}", codex)
         self.assertLess(codex.index("--search"), codex.index("exec"))
-        self.assertEqual(codex[codex.index("--ask-for-approval") + 1], "never")
         self.assertIn("test-claude", claude)
         self.assertIn("test-codex", codex)
 
@@ -248,8 +256,8 @@ class ThabtoTests(unittest.TestCase):
         metadata = self.run_metadata()
         names = [p["name"] for p in metadata["participants"]]
         self.assertEqual(names, ["claude", "codex", "codex-2"])
-        self.assertEqual(metadata["participants"][2], {"name": "codex-2", "harness": "codex",
-                                                       "model": "test-codex-b", "effort": "medium"})
+        self.assertEqual({k: v for k, v in metadata["participants"][2].items() if k != "workspace"},
+                         {"name": "codex-2", "harness": "codex", "model": "test-codex-b", "effort": "medium"})
         self.assertEqual(metadata["seed"], 7)
         ring = metadata["ring"]
         self.assertEqual(sorted(ring), sorted(names))
@@ -370,10 +378,10 @@ class ThabtoTests(unittest.TestCase):
         return subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=90)
 
     def latest_metadata(self):
-        run = sorted((self.root / "state/thabto").iterdir())[-1]
+        run = max((self.root / "state/thabto").iterdir(), key=lambda p: (p / "run.json").stat().st_mtime_ns)
         return run, json.loads((run / "run.json").read_text())
 
-    def test_opencode_and_pi_run_read_only_on_openai_models(self):
+    def test_opencode_and_pi_run_with_full_tools_on_openai_models(self):
         result = self.multi_harness()
         self.assertEqual(result.returncode, 0, result.stderr)
         run, metadata = self.latest_metadata()
@@ -388,13 +396,15 @@ class ThabtoTests(unittest.TestCase):
         agent = json.loads(config.read_text())["agent"]["thabto-child"]
         self.assertEqual(agent["mode"], "primary")
         self.assertEqual({k for k, v in agent["permission"].items() if v == "allow"},
-                         {"read", "glob", "grep", "list", "external_directory", "webfetch", "websearch"})
-        for denied in ("edit", "bash", "task", "skill"):
+                         {"read", "glob", "grep", "list", "external_directory", "webfetch", "websearch",
+                          "edit", "bash"})
+        for denied in ("task", "question", "skill"):
             self.assertEqual(agent["permission"][denied], "deny")
         pi = json.loads((run / "attempt/pi/stderr.log").read_text())
-        for flag in ("-p", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--offline"):
+        for flag in ("-p", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates"):
             self.assertIn(flag, pi["args"])
-        self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,grep,find,ls")
+        self.assertNotIn("--offline", pi["args"])
+        self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,bash,edit,write,grep,find,ls")
         self.assertEqual(pi["args"][pi["args"].index("--mode") + 1], "json")
         self.assertEqual(pi["args"][pi["args"].index("--model") + 1], "openai-codex/test-pi:medium")
         self.assertFalse(pi["claude_token"])
@@ -431,7 +441,7 @@ class ThabtoTests(unittest.TestCase):
         run, metadata = self.latest_metadata()
         pi = json.loads((run / "attempt/pi/stderr.log").read_text())
         self.assertEqual(pi["args"][pi["args"].index("--model") + 1], "github-copilot/gemini-4-argon:high")
-        self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,grep,find,ls")
+        self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,bash,edit,write,grep,find,ls")
         self.assertFalse(pi["claude_token"])
         self.assertEqual(set(metadata["final_answers"]), {"codex", "pi"})
 
@@ -507,6 +517,95 @@ class ThabtoTests(unittest.TestCase):
                 process.kill()
                 process.communicate()
 
+    def make_repo(self):
+        repo = self.root / "repo"
+        (repo / "pkg/sub").mkdir(parents=True)
+        (repo / "pkg/sub/tool.py").write_text("print('one')\n")
+        for command in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                                                      "commit", "-qm", "init"]):
+            subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True)
+        return repo
+
+    def git(self, repo, *args):
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_git_workspace_gives_each_child_its_own_worktree_at_head(self):
+        repo = self.make_repo()
+        (repo / "pkg/sub/tool.py").write_text("print('uncommitted')\n")
+        head = self.git(repo, "rev-parse", "HEAD")
+        result = self.run_driver(extra=["--workspace", str(repo / "pkg/sub")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, metadata = self.latest_metadata()
+        key = json.loads((run / "blind/key.json").read_text())
+        seen = set()
+        for entry in metadata["participants"]:
+            name = entry["name"]
+            record = entry["workspace"]
+            worktree = run / "worktrees" / key_of(key, name)
+            self.assertEqual(record, {"kind": "worktree", "repository": str(repo.resolve()), "base_commit": head,
+                                      "worktree": str(worktree), "cwd": str(worktree / "pkg/sub")})
+            self.assertEqual((worktree / "pkg/sub/tool.py").read_text(), "print('one')\n")
+            seen.add(record["worktree"])
+            for stage in ("attempt", "review", "revision"):
+                receipt = json.loads((run / stage / name / "stderr.log").read_text())
+                self.assertEqual(Path(receipt["cwd"]).resolve(), worktree / "pkg/sub")
+            prompt = (run / "attempt" / name / "prompt.md").read_text()
+            self.assertIn(head, prompt)
+            self.assertIn("Do not modify", prompt)
+        self.assertEqual(len(seen), 2)
+        codex = json.loads((run / "attempt/codex/stderr.log").read_text())["args"]
+        roots = next(a for a in codex if a.startswith("sandbox_workspace_write.writable_roots="))
+        self.assertIn("/.git/worktrees/", roots)
+        # The original checkout keeps its uncommitted edit and gains no files.
+        self.assertEqual((repo / "pkg/sub/tool.py").read_text(), "print('uncommitted')\n")
+        self.assertEqual(self.git(repo, "status", "--porcelain"), "M pkg/sub/tool.py")
+
+    def test_finish_saves_diffs_and_removes_only_thabto_worktrees(self):
+        repo = self.make_repo()
+        self.git(repo, "worktree", "add", "--detach", str(self.root / "other-wt"), "HEAD")
+        self.assertEqual(self.run_driver(extra=["--workspace", str(repo)]).returncode, 0)
+        run, metadata = self.latest_metadata()
+        key = json.loads((run / "blind/key.json").read_text())
+        for entry in metadata["participants"]:
+            worktree = Path(entry["workspace"]["worktree"])
+            self.assertTrue(worktree.is_dir())
+            (worktree / "pkg/sub/tool.py").write_text(f"print('{entry['name']}')\n")
+            (worktree / f"{entry['name']}-notes.txt").write_text("x")
+        synthesis, verdict = self.root / "synthesis.md", self.root / "verdict.json"
+        synthesis.write_text("answer")
+        letters = sorted(key)
+        verdict.write_text(json.dumps({
+            "schema": 2, "coordinator": {"harness": "claude-code", "model": "m"}, "material_disagreement": False,
+            "selected_backbone": "merged", "ground_truth": None,
+            "claims": [{"id": "c1", "text": "t", "positions": {l: "asserts" for l in letters},
+                        "disposition": "supported", "basis": "evidence"}]}))
+        finish = subprocess.run([sys.executable, str(SKILL / "scripts/thabto_finish.py"), "--run", str(run),
+                                 "--synthesis", str(synthesis), "--verdict", str(verdict)],
+                                text=True, capture_output=True)
+        self.assertEqual(finish.returncode, 0, finish.stderr)
+        metadata = json.loads((run / "run.json").read_text())
+        self.assertEqual(metadata["status"], "synthesized")
+        for entry in metadata["participants"]:
+            name, record = entry["name"], entry["workspace"]
+            self.assertFalse(Path(record["worktree"]).exists())
+            self.assertIn("removed_at", record)
+            diff = (run / record["diff"]).read_text()
+            self.assertIn(f"+print('{name}')", diff)
+            self.assertEqual((run / record["untracked"]).read_text().strip(), f"{name}-notes.txt")
+        listing = self.git(repo, "worktree", "list", "--porcelain")
+        self.assertNotIn(str(run), listing)
+        self.assertIn(str((self.root / "other-wt").resolve()), listing)
+
+    def test_failed_run_removes_its_worktrees(self):
+        repo = self.make_repo()
+        self.assertNotEqual(self.run_driver("FAIL everything", extra=["--workspace", str(repo)]).returncode, 0)
+        run, metadata = self.latest_metadata()
+        self.assertEqual(metadata["status"], "failed")
+        for entry in metadata["participants"]:
+            self.assertFalse(Path(entry["workspace"]["worktree"]).exists())
+            self.assertIn("removed_at", entry["workspace"])
+        self.assertNotIn(str(run), self.git(repo, "worktree", "list", "--porcelain"))
+
     def test_recursive_invocation_fails_before_creating_run(self):
         self.env["THABTO_CHILD"] = "1"
         result = self.run_driver()
@@ -527,9 +626,11 @@ class ThabtoTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         keys = [line.split(":", 1)[0] for line in skill.split("---", 2)[1].splitlines() if line]
         self.assertEqual(keys, ["name", "description"])
-        for text in ("THABTO_CHILD", "scripts/thabto.py", "synthesis.md", "read-only",
+        for text in ("THABTO_CHILD", "scripts/thabto.py", "synthesis.md", "worktree",
                      "Claude Code", "Codex", "Pi", "OpenCode", "implement"):
             self.assertIn(text, skill)
+        self.assertNotIn("read-only task", skill.lower())
+        self.assertNotIn("Read-only tasks only", skill)
 
 
 if __name__ == "__main__":

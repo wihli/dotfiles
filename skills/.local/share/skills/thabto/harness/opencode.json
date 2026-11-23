@@ -3,15 +3,15 @@
   "agent": {
     "thabto-child": {
       "mode": "primary",
-      "description": "THABTO read-only provider child. Investigates local sources and reads public web sources; never edits or runs commands.",
+      "description": "THABTO provider child. An ordinary agent in its own git worktree: runs commands, edits files, and uses the web; never delegates or asks questions.",
       "permission": {
         "read": "allow",
         "glob": "allow",
         "grep": "allow",
         "list": "allow",
         "external_directory": "allow",
-        "edit": "deny",
-        "bash": "deny",
+        "edit": "allow",
+        "bash": "allow",
         "task": "deny",
         "todowrite": "deny",
         "question": "deny",

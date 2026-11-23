@@ -211,7 +211,7 @@ def parse_args():
         resolved = shutil.which(executable)
         if not resolved:
             parser.error(f"Executable {executable!r} not found; install {harness} or set --{name}-executable.")
-        args.judges[name] = {"name": name, "harness": harness, "model": model, "effort": args.effort,
+        args.judges[name] = {"name": name, "harness": harness, "model": model, "effort": args.effort, "readonly": True,
                              "executable": str(Path(resolved).absolute())}
     return args
 

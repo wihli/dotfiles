@@ -6,7 +6,10 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+
+from thabto import remove_worktrees
 
 
 VERDICT_SCHEMA = 2
@@ -128,6 +131,33 @@ def load_run(run):
     return metadata
 
 
+def save_worktree_diffs(run, metadata):
+    """Save each participant's changes against its base commit (tracked edits, staged edits,
+    and commits) and the list of untracked files, so the exchange keeps what the children
+    did after their worktrees are removed. Returns the participants whose diff could not be
+    saved; their worktrees stay in place."""
+    unsaved = []
+    for entry in metadata.get("participants") or []:
+        record = entry.get("workspace") or {}
+        worktree = Path(record.get("worktree", ""))
+        if record.get("kind") != "worktree" or record.get("removed_at") or not worktree.is_dir():
+            continue
+        diff = subprocess.run(["git", "-C", str(worktree), "diff", record["base_commit"]],
+                              capture_output=True, text=True)
+        untracked = subprocess.run(["git", "-C", str(worktree), "ls-files", "--others", "--exclude-standard"],
+                                   capture_output=True, text=True)
+        if diff.returncode or untracked.returncode:
+            unsaved.append(entry["name"])
+            continue
+        folder = run / "worktree-diffs"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{entry['name']}.diff").write_text(diff.stdout, encoding="utf-8")
+        (folder / f"{entry['name']}.untracked.txt").write_text(untracked.stdout, encoding="utf-8")
+        record["diff"] = f"worktree-diffs/{entry['name']}.diff"
+        record["untracked"] = f"worktree-diffs/{entry['name']}.untracked.txt"
+    return unsaved
+
+
 def finish(run, synthesis_path, verdict_path):
     metadata = load_run(run)
     status = metadata.get("status")
@@ -159,8 +189,14 @@ def finish(run, synthesis_path, verdict_path):
     existing.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
     metadata["status"] = "synthesized"
     metadata["synthesized_at"] = verdict["recorded_at"]
+    unsaved = save_worktree_diffs(run, metadata)
+    stuck = [name for name in remove_worktrees(run, [e for e in metadata.get("participants") or []
+                                                       if e.get("name") not in unsaved])]
     (run / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Recorded synthesis.md and verdict.json; status synthesized: {run}")
+    if unsaved or stuck:
+        print(f"Worktrees kept for {sorted(set(unsaved + stuck))}: diff or removal failed; see {run / 'worktrees'}.",
+              file=sys.stderr)
     if aliases:
         key = ", ".join(f"{letter} = {name}" for letter, name in sorted(aliases.items()))
         print(f"Letters: {key}. Name the participants in the answer you return; synthesis.md keeps the letters.")
