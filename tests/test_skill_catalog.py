@@ -12,6 +12,8 @@ class SkillCatalogTests(unittest.TestCase):
         for name in (
             "investigate-readonly", "log-analyze", "multi-mind", "research",
             "finalize", "next", "long-session", "north-star",
+            "checkpoint", "session-notes", "create-portable-skill",
+            "explain-diff", "agent-research",
         ):
             with self.subTest(name=name):
                 self.assertFalse((SKILL_ROOT / name / "SKILL.md").exists())

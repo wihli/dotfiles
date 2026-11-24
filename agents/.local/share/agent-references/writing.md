@@ -47,6 +47,8 @@ Markdown headings and tables do not render in a posted message. Use a short
 bold label on its own line in place of a heading, and a list or code block in
 place of a table. Beyond those labels, bold at most the action or decision.
 
+For Slack review-request examples in Eric's voice, see `~/.local/share/agent-references/slack-examples.md`.
+
 ## Jira tickets and comments
 
 Lead with why the work matters and what should change. Use short paragraphs to
