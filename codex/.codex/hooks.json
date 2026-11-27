@@ -1,3 +1,26 @@
 {
-  "hooks": {}
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-time-check >/dev/null 2>&1 || exit 0; agent-time-check --agent codex --event UserPromptSubmit 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-time-check >/dev/null 2>&1 || exit 0; agent-time-check --agent codex --event Stop 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
 }

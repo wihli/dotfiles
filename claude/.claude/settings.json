@@ -81,5 +81,29 @@
   "skipAutoPermissionPrompt": true,
   "cleanupPeriodDays": 3650,
   "syncClaudeAiSkills": false,
-  "syncClaudeAiPlugins": false
+  "syncClaudeAiPlugins": false,
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-time-check >/dev/null 2>&1 || exit 0; agent-time-check --agent claude --event UserPromptSubmit 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-time-check >/dev/null 2>&1 || exit 0; agent-time-check --agent claude --event Stop 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
 }

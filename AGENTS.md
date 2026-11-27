@@ -17,7 +17,7 @@ The install flow stows the public repo first, then overlays private packages whe
 - Shared helper commands live under `bin/.local/bin/`
 - Claude-specific runtime config lives under `claude/.claude/`
 - Codex-specific runtime hooks live under `codex/.codex/`
-- Pi-specific user settings and global extensions live under the private repo's `pi/.pi/agent/`
+- Shared Pi global extensions live under `pi/.pi/agent/extensions/`; private Pi settings and extensions live under the private repo's `pi/.pi/agent/`
 - Shared skills live under `skills/.local/share/skills/`
 - Shared subagents live under `subagents/.local/share/subagents/`
 - Private-only agent config, extensions, skills, and subagents live in the private repo

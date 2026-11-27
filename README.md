@@ -21,6 +21,7 @@ cd ~/dotfiles
 | `codex` | Codex-specific runtime hooks |
 | `fish` | Fish shell config |
 | `git` | .gitconfig |
+| `pi` | Shared Pi global extensions |
 | `skills` | Shared agent skills in XDG layout |
 | `starship` | Prompt config |
 | `subagents` | Shared subagents in XDG layout |
@@ -36,7 +37,7 @@ The intended split is:
 - Shared helper commands: `bin/.local/bin/`
 - Claude-specific config: `claude/.claude/settings.json`
 - Codex-specific hooks: `codex/.codex/hooks.json`
-- Pi-specific user settings and global extensions: `$SRC_DIR/wihli-dotfiles-private/pi/.pi/agent/`
+- Pi-specific global extensions: `pi/.pi/agent/extensions/` (plus private settings and extensions in `$SRC_DIR/wihli-dotfiles-private/pi/.pi/agent/`)
 - Shared skills: `skills/.local/share/skills/`
 - Shared subagents: `subagents/.local/share/subagents/`
 - Private overlays: `$SRC_DIR/wihli-dotfiles-private/{claude,codex,pi,skills,subagents,...}`

@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Inject sparse, informational time-gap context into coding agent sessions.
+
+Runs as a UserPromptSubmit and Stop hook for Claude Code and Codex. It only
+adds context and never blocks; any error exits 0 with no output.
+
+Behavior:
+- On Stop: record the session's last-activity timestamp in XDG state.
+- On UserPromptSubmit:
+  - First turn for a session (no prior timestamp): emit a brief session-start
+    local timestamp anchor.
+  - Elapsed gap < 1 hour on the same local calendar day: emit nothing.
+  - Elapsed gap >= 1 hour (or local calendar day changed): emit an
+    informational current-time anchor with the approximate elapsed duration.
+  - Elapsed gap >= 6 hours: also note that external state (PRs, CI, git
+    branches, Slack) may have changed if relevant to the current request.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+SHORT_GAP_SECONDS = 3600
+LONG_GAP_SECONDS = 6 * 3600
+PRUNE_AGE_SECONDS = 30 * 24 * 3600
+PRUNE_MARKER_NAME = ".last-prune"
+PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+
+def state_dir(environ: dict[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    override = env.get("AGENT_TIME_CHECK_STATE_DIR")
+    if override:
+        return Path(override)
+    xdg_state = env.get("XDG_STATE_HOME")
+    base = Path(xdg_state) if xdg_state else Path.home() / ".local/state"
+    return base / "agent-time-check"
+
+
+def session_file(directory: Path, agent: str, session_id: str) -> Path:
+    digest = hashlib.sha256(f"{agent}\0{session_id}".encode("utf-8")).hexdigest()[:32]
+    return directory / f"{digest}.json"
+
+
+def format_local_time(now: dt.datetime) -> str:
+    tz = now.tzname()
+    stamp = now.strftime("%a %Y-%m-%d %H:%M")
+    return f"{stamp} {tz}" if tz else stamp
+
+
+def format_duration(seconds: float) -> str:
+    total_minutes = max(1, int(round(seconds / 60)))
+    if total_minutes < 60:
+        return f"~{total_minutes}m"
+    total_hours = total_minutes / 60
+    if total_hours < 48:
+        hours = int(round(total_hours))
+        return f"~{hours}h"
+    days = int(round(total_hours / 24))
+    return f"~{days}d"
+
+
+def build_context(
+    now: dt.datetime,
+    previous: dt.datetime | None,
+    short_gap_seconds: float = SHORT_GAP_SECONDS,
+    long_gap_seconds: float = LONG_GAP_SECONDS,
+) -> str | None:
+    stamp = format_local_time(now)
+    if previous is None:
+        return f"[Time check — informational: session start, {stamp}.]"
+
+    elapsed = (now - previous).total_seconds()
+    if elapsed < 0:
+        return None
+
+    day_changed = now.astimezone().date() != previous.astimezone().date()
+    if elapsed < short_gap_seconds and not day_changed:
+        return None
+
+    gap = format_duration(elapsed)
+    if elapsed >= long_gap_seconds:
+        return (
+            f"[Time check — informational: it is now {stamp} ({gap} since last activity). "
+            "External state like PRs, CI, git branches, or Slack may have changed if relevant to the current request.]"
+        )
+    return f"[Time check — informational: it is now {stamp} ({gap} since last activity).]"
+
+
+def read_last_timestamp(path: Path) -> float | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    ts = data.get("last_activity") if isinstance(data, dict) else None
+    return float(ts) if isinstance(ts, (int, float)) else None
+
+
+def write_last_timestamp(path: Path, timestamp: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"last_activity": timestamp}) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def maybe_prune(directory: Path, now_epoch: float) -> None:
+    marker = directory / PRUNE_MARKER_NAME
+    try:
+        if marker.exists() and (now_epoch - marker.stat().st_mtime) < PRUNE_INTERVAL_SECONDS:
+            return
+    except OSError:
+        return
+
+    cutoff = now_epoch - PRUNE_AGE_SECONDS
+    try:
+        for entry in directory.iterdir():
+            if entry.name == PRUNE_MARKER_NAME or entry.suffix != ".json":
+                continue
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    entry.unlink(missing_ok=True)
+            except OSError:
+                pass
+        marker.write_text(f"{int(now_epoch)}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def resolve_session_id(payload: dict[str, Any], environ: dict[str, str]) -> str | None:
+    for key in ("session_id", "sessionId", "thread_id"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    for env_key in ("CLAUDE_SESSION_ID", "CODEX_THREAD_ID"):
+        val = environ.get(env_key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def resolve_event_name(payload: dict[str, Any], explicit_event: str | None) -> str:
+    if explicit_event:
+        return explicit_event
+    val = payload.get("hook_event_name")
+    return val if isinstance(val, str) else ""
+
+
+def process_hook(
+    payload: dict[str, Any],
+    *,
+    agent: str = "claude",
+    explicit_event: str | None = None,
+    now: dt.datetime | None = None,
+    directory: Path | None = None,
+    environ: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    env = os.environ if environ is None else environ
+    event = resolve_event_name(payload, explicit_event)
+    if event not in ("UserPromptSubmit", "Stop"):
+        return None
+
+    session_id = resolve_session_id(payload, env)
+    if not session_id:
+        return None
+
+    current = (now or dt.datetime.now().astimezone()).astimezone()
+    now_epoch = current.timestamp()
+    target_dir = directory or state_dir(env)
+    path = session_file(target_dir, agent, session_id)
+
+    if event == "Stop":
+        write_last_timestamp(path, now_epoch)
+        maybe_prune(target_dir, now_epoch)
+        return None
+
+    prev_epoch = read_last_timestamp(path)
+    previous = (
+        dt.datetime.fromtimestamp(prev_epoch, tz=current.tzinfo)
+        if prev_epoch is not None
+        else None
+    )
+    write_last_timestamp(path, now_epoch)
+    maybe_prune(target_dir, now_epoch)
+
+    note = build_context(current, previous)
+    if not note:
+        return None
+
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": note,
+        }
+    }
+
+
+def parse_args(argv: list[str]) -> tuple[str, str | None]:
+    agent = "claude"
+    event: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--agent" and i + 1 < len(argv):
+            agent = argv[i + 1]
+            i += 2
+        elif arg == "--event" and i + 1 < len(argv):
+            event = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    return agent, event
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        agent, explicit_event = parse_args(sys.argv[1:] if argv is None else argv)
+        raw = sys.stdin.read().strip()
+        payload = json.loads(raw) if raw else {}
+        if not isinstance(payload, dict):
+            return 0
+        result = process_hook(payload, agent=agent, explicit_event=explicit_event)
+        if result is not None:
+            print(json.dumps(result))
+    except Exception:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

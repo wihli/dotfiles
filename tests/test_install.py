@@ -27,10 +27,11 @@ class InstallScriptTests(unittest.TestCase):
             install_script,
         )
 
-    def test_private_pi_extensions_are_stowed(self) -> None:
+    def test_public_and_private_pi_extensions_are_stowed(self) -> None:
         install_script = (REPO_ROOT / "install.sh").read_text()
 
-        self.assertRegex(install_script, r"for pkg in [^\n]*\bpi\b[^\n]*; do")
+        self.assertRegex(install_script, r"for pkg in bin claude codex pi [^\n]*; do")
+        self.assertRegex(install_script, r"for pkg in claude agents skills subagents fish bin oncall pi; do")
 
     def test_private_pi_settings_replace_only_an_unmanaged_target(self) -> None:
         install_script = (REPO_ROOT / "install.sh").read_text()
