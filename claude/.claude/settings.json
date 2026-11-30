@@ -83,6 +83,28 @@
   "syncClaudeAiSkills": false,
   "syncClaudeAiPlugins": false,
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-model-prompt >/dev/null 2>&1 || exit 0; agent-model-prompt --agent claude --event SessionStart 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-model-prompt >/dev/null 2>&1 || exit 0; agent-model-prompt --agent claude --event PostModelSwitch 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

@@ -1,0 +1,57 @@
+{
+  "description": "Per-model prompt tier routing. First matching glob wins (case-insensitive, checked against both raw model id and provider-stripped model id). Patterns use standard * and ? wildcards.",
+  "tiers": [
+    {
+      "name": "fast",
+      "file": "fast.md",
+      "patterns": [
+        "haiku",
+        "*-haiku",
+        "*-haiku-*",
+        "*-neon",
+        "*-neon-*",
+        "*-terra",
+        "*-terra-*",
+        "*-luna",
+        "*-luna-*",
+        "*-flash",
+        "*-flash-*",
+        "*-hydrogen",
+        "*-hydrogen-*",
+        "*-mini",
+        "*-mini-*"
+      ]
+    },
+    {
+      "name": "frontier",
+      "file": "frontier.md",
+      "patterns": [
+        "fable",
+        "*-fable",
+        "*-fable-*",
+        "astra",
+        "*-astra",
+        "*-astra-*",
+        "opus",
+        "*-opus",
+        "*-opus-*"
+      ]
+    },
+    {
+      "name": "balanced",
+      "file": "balanced.md",
+      "patterns": [
+        "sonnet",
+        "*-sonnet",
+        "*-sonnet-*",
+        "*-sol",
+        "*-sol-*",
+        "*-carbon",
+        "*-carbon-*",
+        "*-argon",
+        "*-argon-*"
+      ]
+    }
+  ],
+  "default": "default.md"
+}

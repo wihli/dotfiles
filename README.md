@@ -34,6 +34,7 @@ cd ~/dotfiles
 The intended split is:
 
 - Shared instructions: `agents/.config/AGENTS.md`, installed at `~/.config/AGENTS.md`
+- Per-model prompt profiles: `agents/.config/agent-model-prompts/`, installed at `~/.config/agent-model-prompts/` (used by `agent-model-prompt` hooks for Claude/Codex and `model-prompt.ts` for Pi)
 - Shared helper commands: `bin/.local/bin/`
 - Claude-specific config: `claude/.claude/settings.json`
 - Codex-specific hooks: `codex/.codex/hooks.json`

@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Inject model-specific prompt guidance into coding agent sessions.
+
+Reads tier/model mappings and prompt addenda from `~/.config/agent-model-prompts/`
+(overridable via `AGENT_MODEL_PROMPT_CONFIG_DIR`). Set
+`AGENT_MODEL_PROMPT_DISABLE=1` to opt out for headless/automated callers.
+
+Supports:
+- Claude Code:
+  - `SessionStart`: resolves the active model (from hook payload, or falling
+    back to recorded session state on compact/resume, then parent `--model`
+    flag, `ANTHROPIC_MODEL`, and settings.json) and emits `additionalContext`.
+  - `PostModelSwitch`: reads `to_model` / `from_model` from hook stdin and
+    emits `additionalContext` (with a superseding note when tier/file changes).
+- Codex CLI:
+  - `SessionStart`: reads `model` and `session_id`, records last-seen model
+    and tier in XDG state, and emits `additionalContext`.
+  - `UserPromptSubmit`: reads `model` and `session_id`; silent when unchanged,
+    emits `additionalContext` when the model changes mid-session or on first
+    sighting.
+- Direct lookup (`--resolve <model>`): prints JSON `{model, tier, file, content}`
+  for debugging or scripting. (Pi reads the same `map.json` directly in
+  `~/.pi/agent/extensions/model-prompt.ts`.)
+
+This hook only adds context and never blocks; any error exits 0 with no output.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+PRUNE_AGE_SECONDS = 30 * 24 * 3600
+PRUNE_MARKER_NAME = ".last-prune"
+PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+
+def is_disabled(environ: dict[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    val = env.get("AGENT_MODEL_PROMPT_DISABLE", "").strip().lower()
+    return val in ("1", "true", "yes", "on")
+
+
+def config_dir(environ: dict[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    override = env.get("AGENT_MODEL_PROMPT_CONFIG_DIR")
+    if override:
+        return Path(override)
+    xdg_config = env.get("XDG_CONFIG_HOME")
+    base = Path(xdg_config) if xdg_config else Path.home() / ".config"
+    return base / "agent-model-prompts"
+
+
+def state_dir(environ: dict[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    override = env.get("AGENT_MODEL_PROMPT_STATE_DIR")
+    if override:
+        return Path(override)
+    xdg_state = env.get("XDG_STATE_HOME")
+    base = Path(xdg_state) if xdg_state else Path.home() / ".local/state"
+    return base / "agent-model-prompts"
+
+
+def session_file(directory: Path, agent: str, session_id: str) -> Path:
+    digest = hashlib.sha256(f"{agent}\0{session_id}".encode("utf-8")).hexdigest()[:32]
+    return directory / f"{digest}.json"
+
+
+def normalize_model_id(raw: str) -> str:
+    """Normalize a model identifier for matching and change detection.
+
+    Strips surrounding whitespace and Claude-style context suffixes like `[1m]`.
+    """
+    value = raw.strip()
+    if "[" in value and value.endswith("]"):
+        value = value[: value.rfind("[")].strip()
+    return value
+
+
+def model_match_candidates(model: str) -> list[str]:
+    norm = normalize_model_id(model).lower()
+    if not norm:
+        return []
+    candidates = [norm]
+    if "/" in norm:
+        stripped = norm.split("/", 1)[1]
+        if stripped and stripped not in candidates:
+            candidates.append(stripped)
+    return candidates
+
+
+def glob_match(value: str, pattern: str) -> bool:
+    """Case-insensitive `*` and `?` wildcard match (kept identical to Pi TS)."""
+    regex = "^" + re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$"
+    return re.match(regex, value, flags=re.IGNORECASE) is not None
+
+
+def is_safe_relative_path(rel_path: str) -> bool:
+    """Reject absolute paths, Windows drives, backslashes, and `..` segments lexically.
+
+    We check lexically rather than comparing resolved realpaths so Stow's
+    per-file symlinks inside `~/.config/agent-model-prompts/` keep working.
+    """
+    if not rel_path or rel_path.startswith("/") or "\\" in rel_path:
+        return False
+    p = PurePosixPath(rel_path)
+    if p.is_absolute():
+        return False
+    parts = p.parts
+    if not parts or any(part in ("..", "") for part in parts):
+        return False
+    if ":" in parts[0]:
+        return False
+    return True
+
+
+def load_mapping(cfg_dir: Path) -> dict[str, Any] | None:
+    map_path = cfg_dir / "map.json"
+    try:
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def resolve_prompt(
+    model: str,
+    *,
+    cfg_dir: Path | None = None,
+    environ: dict[str, str] | None = None,
+) -> dict[str, str] | None:
+    """Resolve `model` to `{model, tier, file, content}` or `None` if unconfigured/empty."""
+    candidates = model_match_candidates(model)
+    if not candidates:
+        return None
+
+    base_dir = cfg_dir or config_dir(environ)
+    mapping = load_mapping(base_dir)
+    if not mapping:
+        return None
+
+    tier_name: str | None = None
+    filename: str | None = None
+
+    tiers = mapping.get("tiers")
+    if isinstance(tiers, list):
+        for entry in tiers:
+            if not isinstance(entry, dict):
+                continue
+            patterns = entry.get("patterns")
+            entry_file = entry.get("file")
+            entry_name = entry.get("name")
+            if not isinstance(patterns, list) or not isinstance(entry_file, str):
+                continue
+            matched = any(
+                isinstance(pat, str)
+                and any(glob_match(cand, pat) for cand in candidates)
+                for pat in patterns
+            )
+            if matched:
+                tier_name = str(entry_name) if entry_name else PurePosixPath(entry_file).stem
+                filename = entry_file
+                break
+
+    if filename is None:
+        default_file = mapping.get("default")
+        if isinstance(default_file, str) and default_file.strip():
+            tier_name = "default"
+            filename = default_file.strip()
+        else:
+            return None
+
+    if not is_safe_relative_path(filename):
+        return None
+
+    prompt_path = base_dir / filename
+    try:
+        content = prompt_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+    if not content:
+        return None
+
+    return {
+        "model": normalize_model_id(model),
+        "tier": tier_name or "default",
+        "file": filename,
+        "content": content,
+    }
+
+
+def format_additional_context(
+    resolved: dict[str, str],
+    *,
+    switched_from: str | None = None,
+) -> str:
+    header = f"[Model prompt — model: {resolved['model']}, tier: {resolved['tier']}]"
+    if switched_from:
+        header += (
+            f"\n(Model switched from {switched_from} to {resolved['model']}. "
+            "The guidance below supersedes any earlier model-specific guidance in this session.)"
+        )
+    return f"{header}\n{resolved['content']}"
+
+
+def read_session_state(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_session_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(state) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def maybe_prune(directory: Path, now_epoch: float) -> None:
+    marker = directory / PRUNE_MARKER_NAME
+    try:
+        if marker.exists() and (now_epoch - marker.stat().st_mtime) < PRUNE_INTERVAL_SECONDS:
+            return
+    except OSError:
+        return
+
+    cutoff = now_epoch - PRUNE_AGE_SECONDS
+    try:
+        for entry in directory.iterdir():
+            if entry.name == PRUNE_MARKER_NAME or entry.suffix != ".json":
+                continue
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    entry.unlink(missing_ok=True)
+            except OSError:
+                pass
+        marker.write_text(f"{int(now_epoch)}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def resolve_session_id(payload: dict[str, Any], environ: dict[str, str]) -> str | None:
+    for key in ("session_id", "sessionId", "thread_id"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    for env_key in ("CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+        val = environ.get(env_key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def resolve_event_name(payload: dict[str, Any], explicit_event: str | None) -> str:
+    if explicit_event:
+        return explicit_event
+    val = payload.get("hook_event_name")
+    return val if isinstance(val, str) else ""
+
+
+def _parse_claude_cmdline_model(cmdline: str) -> str | None:
+    """Extract `--model <val>` from a Claude CLI process command line.
+
+    Stops at `--` so positional prompt text is never scanned, and does not
+    match `-m` (not a Claude CLI flag; avoids false positives on prompt text).
+    """
+    try:
+        tokens = shlex.split(cmdline)
+    except ValueError:
+        tokens = cmdline.split()
+    for idx, tok in enumerate(tokens):
+        if tok == "--":
+            break
+        if tok == "--model" and idx + 1 < len(tokens):
+            val = tokens[idx + 1].strip()
+            if val and not val.startswith("-"):
+                return val
+        elif tok.startswith("--model="):
+            val = tok.split("=", 1)[1].strip()
+            if val:
+                return val
+    return None
+
+
+def _read_claude_settings_model(project_dir: str | None) -> str | None:
+    """Read Claude Code's configured default model from project/user settings."""
+    candidates: list[Path] = []
+    if project_dir:
+        project_path = Path(project_dir)
+        candidates.append(project_path / ".claude" / "settings.local.json")
+        candidates.append(project_path / ".claude" / "settings.json")
+    candidates.append(Path.home() / ".claude" / "settings.json")
+    for path in candidates:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(data, dict):
+            model = data.get("model")
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+    return None
+
+
+def resolve_claude_startup_model(
+    payload: dict[str, Any],
+    environ: dict[str, str],
+) -> str | None:
+    """Fallback model detection for Claude Code `SessionStart`.
+
+    Claude Code's `SessionStart` hook payload omits `model` on CLI startup.
+    Inspect (in precedence order):
+    1. Parent Claude CLI `--model` flag via `CLAUDE_PID`
+    2. `ANTHROPIC_MODEL` env var
+    3. Project `.claude/settings.local.json`, `.claude/settings.json`, `~/.claude/settings.json`
+    """
+    claude_pid = environ.get("CLAUDE_PID")
+    if claude_pid and claude_pid.isdigit():
+        try:
+            proc = subprocess.run(
+                ["ps", "-p", claude_pid, "-o", "args="],
+                capture_output=True,
+                text=True,
+                timeout=1,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                cli_model = _parse_claude_cmdline_model(proc.stdout.strip())
+                if cli_model:
+                    return cli_model
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    env_model = environ.get("ANTHROPIC_MODEL")
+    if isinstance(env_model, str) and env_model.strip():
+        return env_model.strip()
+
+    project_dir = environ.get("CLAUDE_PROJECT_DIR")
+    if not (isinstance(project_dir, str) and project_dir.strip()):
+        cwd = payload.get("cwd")
+        project_dir = cwd if isinstance(cwd, str) else None
+    return _read_claude_settings_model(project_dir)
+
+
+def extract_model(
+    payload: dict[str, Any],
+    event: str,
+    *,
+    agent: str = "claude",
+    environ: dict[str, str] | None = None,
+    recorded_model: str | None = None,
+) -> tuple[str | None, str | None, bool]:
+    """Return `(active_model, previous_model, from_fallback)` for a hook event."""
+    env = os.environ if environ is None else environ
+    if event == "PostModelSwitch":
+        to_model = payload.get("to_model") or payload.get("requested_model")
+        from_model = payload.get("from_model")
+        active = to_model.strip() if isinstance(to_model, str) and to_model.strip() else None
+        prev = from_model.strip() if isinstance(from_model, str) and from_model.strip() else None
+        return active, prev, False
+
+    model = payload.get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip(), None, False
+
+    if agent == "claude" and event == "SessionStart":
+        # On compact/clear (same process after a /model switch), prefer the
+        # session's last recorded model over launch-time CLI args or settings.
+        source = payload.get("source")
+        if source in ("compact", "clear") and recorded_model:
+            return recorded_model, None, True
+        fallback = resolve_claude_startup_model(payload, env)
+        if fallback:
+            return fallback, None, True
+
+    return None, None, False
+
+
+def _prompt_changed(
+    prev_state: dict[str, Any],
+    resolved: dict[str, str],
+) -> bool:
+    prev_tier = prev_state.get("tier")
+    prev_file = prev_state.get("file")
+    if isinstance(prev_tier, str) or isinstance(prev_file, str):
+        return prev_tier != resolved["tier"] or prev_file != resolved["file"]
+    return True
+
+
+def process_hook(
+    payload: dict[str, Any],
+    *,
+    agent: str = "claude",
+    explicit_event: str | None = None,
+    cfg_dir: Path | None = None,
+    directory: Path | None = None,
+    environ: dict[str, str] | None = None,
+    now_epoch: float | None = None,
+) -> dict[str, Any] | None:
+    env = os.environ if environ is None else environ
+    if is_disabled(env):
+        return None
+
+    event = resolve_event_name(payload, explicit_event)
+    if event not in ("SessionStart", "PostModelSwitch", "UserPromptSubmit"):
+        return None
+
+    now_ts = time.time() if now_epoch is None else now_epoch
+    target_dir = directory or state_dir(env)
+    session_id = resolve_session_id(payload, env)
+    state_path = session_file(target_dir, agent, session_id) if session_id else None
+    prev_state = read_session_state(state_path) if state_path else {}
+    prev_model = prev_state.get("model") if isinstance(prev_state.get("model"), str) else None
+
+    active_model, explicit_prev, _from_fallback = extract_model(
+        payload, event, agent=agent, environ=env, recorded_model=prev_model
+    )
+    if not active_model:
+        return None
+
+    norm_active = normalize_model_id(active_model)
+    resolved = resolve_prompt(norm_active, cfg_dir=cfg_dir, environ=env)
+    if resolved is None:
+        if state_path is not None:
+            write_session_state(
+                state_path,
+                {"model": norm_active, "tier": None, "file": None, "updated_at": now_ts},
+            )
+            maybe_prune(target_dir, now_ts)
+        return None
+
+    switched_from: str | None = None
+    new_state = {
+        "model": norm_active,
+        "tier": resolved["tier"],
+        "file": resolved["file"],
+        "updated_at": now_ts,
+    }
+
+    if event == "PostModelSwitch":
+        if explicit_prev:
+            norm_prev = normalize_model_id(explicit_prev)
+            prev_resolved = resolve_prompt(norm_prev, cfg_dir=cfg_dir, environ=env)
+            same_profile = (
+                prev_resolved is not None
+                and prev_resolved["tier"] == resolved["tier"]
+                and prev_resolved["file"] == resolved["file"]
+            )
+            if norm_prev.lower() != norm_active.lower() and not same_profile:
+                switched_from = norm_prev
+        if state_path is not None:
+            write_session_state(state_path, new_state)
+            maybe_prune(target_dir, now_ts)
+    elif event == "SessionStart":
+        # Always emit on SessionStart (covers startup, resume, clear, compact, fork).
+        # Only add the "supersedes" note when resuming/forking into a different profile.
+        if prev_model and prev_model.lower() != norm_active.lower() and _prompt_changed(prev_state, resolved):
+            switched_from = prev_model
+        if state_path is not None:
+            write_session_state(state_path, new_state)
+            maybe_prune(target_dir, now_ts)
+    elif event == "UserPromptSubmit":
+        # Emit only if model changed (or session had no recorded model yet).
+        if state_path is None:
+            return None
+        if prev_model and prev_model.lower() == norm_active.lower():
+            return None
+        if prev_model and _prompt_changed(prev_state, resolved):
+            switched_from = prev_model
+        write_session_state(state_path, new_state)
+        maybe_prune(target_dir, now_ts)
+
+    context = format_additional_context(resolved, switched_from=switched_from)
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "additionalContext": context,
+        }
+    }
+
+
+def parse_args(argv: list[str]) -> tuple[str, str | None, str | None]:
+    agent = "claude"
+    event: str | None = None
+    resolve_model: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--agent" and i + 1 < len(argv):
+            agent = argv[i + 1]
+            i += 2
+        elif arg == "--event" and i + 1 < len(argv):
+            event = argv[i + 1]
+            i += 2
+        elif arg == "--resolve" and i + 1 < len(argv):
+            resolve_model = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    return agent, event, resolve_model
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        agent, explicit_event, resolve_model = parse_args(
+            sys.argv[1:] if argv is None else argv
+        )
+        if resolve_model is not None:
+            resolved = resolve_prompt(resolve_model)
+            if resolved is not None:
+                print(json.dumps(resolved))
+            return 0
+
+        raw = sys.stdin.read().strip()
+        payload = json.loads(raw) if raw else {}
+        if not isinstance(payload, dict):
+            return 0
+        result = process_hook(payload, agent=agent, explicit_event=explicit_event)
+        if result is not None:
+            print(json.dumps(result))
+    except Exception:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
