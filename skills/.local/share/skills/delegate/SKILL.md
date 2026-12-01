@@ -44,7 +44,7 @@ Call `spawn_agent` with:
 Two fields in the role file are for Claude and do not translate:
 
 - `model:` holds a Claude alias (`sonnet`, `opus`). It names no model in another harness.
-  Let the child inherit the session model unless the user asks otherwise.
+  Let the child inherit the session/worker default unless the user or coordinator routing asks otherwise.
 - `tools:` is a Claude allow-list. Read it as a statement of what the role needs, then give
   the child the local equivalent — `pup` for Datadog, `glean_default__search` for internal
   docs, `gh` for GitHub. Tool names differ per harness: Claude prefixes MCP tools with
