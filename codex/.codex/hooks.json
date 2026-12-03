@@ -23,6 +23,22 @@
             "type": "command",
             "command": "command -v agent-model-prompt >/dev/null 2>&1 || exit 0; agent-model-prompt --agent codex --event UserPromptSubmit 2>/dev/null || true",
             "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "command -v agent-spin-guard >/dev/null 2>&1 || exit 0; agent-spin-guard --agent codex --event UserPromptSubmit 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-spin-guard >/dev/null 2>&1 || exit 0; agent-spin-guard --agent codex --event PostToolUse 2>/dev/null || true",
+            "timeout": 3
           }
         ]
       }

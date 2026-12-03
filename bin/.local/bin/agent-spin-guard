@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Track consecutive tool failures per session and inject a spin-check warning.
+
+Runs as a lightweight hook for Claude Code (`PostToolUse` + `PostToolUseFailure`
++ `UserPromptSubmit`) and Codex (`PostToolUse` + `UserPromptSubmit`). Pi uses
+the companion extension `~/.pi/agent/extensions/spin-guard.ts`.
+
+Never blocks or fails loudly: any error exits 0 with no output.
+
+When a session hits `AGENT_SPIN_GUARD_THRESHOLD` (default: 6) consecutive
+failing tool calls (or repeats every `repeat` failures thereafter, default: 4),
+it emits `additionalContext` instructing the agent to pause and check in with
+Eric rather than burning more turns in a retry loop. Any successful tool call
+or new user prompt resets the consecutive failure counter.
+
+Disable via `AGENT_SPIN_GUARD_DISABLE=1`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+DEFAULT_THRESHOLD = 6
+DEFAULT_REPEAT = 4
+PRUNE_AGE_SECONDS = 14 * 24 * 3600
+PRUNE_MARKER_NAME = ".last-prune"
+PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+EXIT_CODE_RE = re.compile(r"\b(?:exit(?:ed)?\s+(?:with\s+)?code|process\s+exited\s+with\s+code)[:\s]+(-?\d+)\b", re.I)
+
+
+def is_disabled(environ: dict[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    return env.get("AGENT_SPIN_GUARD_DISABLE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def get_threshold(environ: dict[str, str] | None = None) -> int:
+    env = os.environ if environ is None else environ
+    try:
+        v = int(env.get("AGENT_SPIN_GUARD_THRESHOLD", str(DEFAULT_THRESHOLD)))
+        return max(2, v)
+    except ValueError:
+        return DEFAULT_THRESHOLD
+
+
+def get_repeat(environ: dict[str, str] | None = None) -> int:
+    env = os.environ if environ is None else environ
+    try:
+        v = int(env.get("AGENT_SPIN_GUARD_REPEAT", str(DEFAULT_REPEAT)))
+        return max(1, v)
+    except ValueError:
+        return DEFAULT_REPEAT
+
+
+def state_dir(environ: dict[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    override = env.get("AGENT_SPIN_GUARD_STATE_DIR")
+    if override:
+        return Path(override)
+    xdg_state = env.get("XDG_STATE_HOME")
+    base = Path(xdg_state) if xdg_state else Path.home() / ".local/state"
+    return base / "agent-spin-guard"
+
+
+def session_file(directory: Path, agent: str, session_id: str) -> Path:
+    digest = hashlib.sha256(f"{agent}\0{session_id}".encode("utf-8")).hexdigest()[:32]
+    return directory / f"{digest}.json"
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"streak": 0, "tools": []}
+
+
+def save_state(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def maybe_prune(directory: Path, now_epoch: float) -> None:
+    marker = directory / PRUNE_MARKER_NAME
+    try:
+        if marker.exists() and (now_epoch - marker.stat().st_mtime) < PRUNE_INTERVAL_SECONDS:
+            return
+        directory.mkdir(parents=True, exist_ok=True)
+        for p in directory.glob("*.json"):
+            try:
+                if (now_epoch - p.stat().st_mtime) > PRUNE_AGE_SECONDS:
+                    p.unlink()
+            except OSError:
+                continue
+        marker.write_text(str(int(now_epoch)))
+    except OSError:
+        pass
+
+
+def detect_failure(payload: dict[str, Any], event_name: str) -> bool:
+    """Return True if the hook payload represents a failing tool call."""
+    if event_name == "PostToolUseFailure":
+        return True
+    if payload.get("is_error") is True or payload.get("isError") is True:
+        return True
+    if payload.get("error"):
+        return True
+
+    resp = payload.get("tool_response")
+    if resp is None:
+        resp = payload.get("tool_result")
+
+    if isinstance(resp, dict):
+        if resp.get("is_error") is True or resp.get("isError") is True:
+            return True
+        if resp.get("interrupted") is True:
+            return True
+        for key in ("exit_code", "exitCode", "returnCode", "returncode"):
+            val = resp.get(key)
+            if isinstance(val, int) and val != 0:
+                return True
+        status = str(resp.get("status") or "").lower()
+        if status in ("error", "failed", "failure"):
+            return True
+        # Inspect string fields inside dict response (e.g. stderr/output/text)
+        text_parts = []
+        for k in ("output", "stdout", "stderr", "text", "content"):
+            v = resp.get(k)
+            if isinstance(v, str):
+                text_parts.append(v)
+        joined = "\n".join(text_parts)
+        if joined:
+            m = EXIT_CODE_RE.search(joined)
+            if m and int(m.group(1)) != 0:
+                return True
+    elif isinstance(resp, str):
+        m = EXIT_CODE_RE.search(resp)
+        if m and int(m.group(1)) != 0:
+            return True
+    return False
+
+
+def build_warning(streak: int, recent_tools: list[str]) -> str:
+    tools_str = ", ".join(recent_tools[-6:]) if recent_tools else "unknown"
+    return (
+        f"[Spin guard: {streak} consecutive failing tool calls ({tools_str}). "
+        "Pause before running more retries — summarize what failed, what you already tried, "
+        "and check in with Eric (or propose a different approach) instead of burning more turns.]"
+    )
+
+
+def process_hook(
+    payload: dict[str, Any],
+    *,
+    agent: str = "claude",
+    explicit_event: str | None = None,
+    directory: Path | None = None,
+    environ: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    if is_disabled(environ):
+        return None
+    event = explicit_event or str(payload.get("hook_event_name") or "")
+    session_id = str(payload.get("session_id") or payload.get("thread_id") or "")
+    if not session_id:
+        return None
+
+    target_dir = directory or state_dir(environ)
+    path = session_file(target_dir, agent, session_id)
+    now_epoch = time.time()
+
+    if event == "UserPromptSubmit":
+        save_state(path, {"streak": 0, "tools": []})
+        maybe_prune(target_dir, now_epoch)
+        return None
+
+    if event not in ("PostToolUse", "PostToolUseFailure"):
+        return None
+
+    tool_name = str(payload.get("tool_name") or payload.get("toolName") or "tool")
+    failed = detect_failure(payload, event)
+    state = load_state(path)
+
+    if not failed:
+        if state.get("streak", 0) != 0:
+            save_state(path, {"streak": 0, "tools": []})
+        return None
+
+    streak = int(state.get("streak", 0)) + 1
+    tools = list(state.get("tools") or [])[-9:] + [tool_name]
+    save_state(path, {"streak": streak, "tools": tools})
+    maybe_prune(target_dir, now_epoch)
+
+    threshold = get_threshold(environ)
+    repeat = get_repeat(environ)
+    should_warn = streak == threshold or (streak > threshold and (streak - threshold) % repeat == 0)
+    if not should_warn:
+        return None
+
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "additionalContext": build_warning(streak, tools),
+        }
+    }
+
+
+def parse_args(argv: list[str]) -> tuple[str, str | None]:
+    agent = "claude"
+    event: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--agent" and i + 1 < len(argv):
+            agent = argv[i + 1]
+            i += 2
+        elif arg == "--event" and i + 1 < len(argv):
+            event = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    return agent, event
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        agent, explicit_event = parse_args(sys.argv[1:] if argv is None else argv)
+        raw = sys.stdin.read().strip()
+        payload = json.loads(raw) if raw else {}
+        if not isinstance(payload, dict):
+            return 0
+        result = process_hook(payload, agent=agent, explicit_event=explicit_event)
+        if result is not None:
+            print(json.dumps(result))
+    except Exception:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -112,6 +112,33 @@
             "type": "command",
             "command": "command -v agent-time-check >/dev/null 2>&1 || exit 0; agent-time-check --agent claude --event UserPromptSubmit 2>/dev/null || true",
             "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "command -v agent-spin-guard >/dev/null 2>&1 || exit 0; agent-spin-guard --agent claude --event UserPromptSubmit 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-spin-guard >/dev/null 2>&1 || exit 0; agent-spin-guard --agent claude --event PostToolUse 2>/dev/null || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v agent-spin-guard >/dev/null 2>&1 || exit 0; agent-spin-guard --agent claude --event PostToolUseFailure 2>/dev/null || true",
+            "timeout": 3
           }
         ]
       }
