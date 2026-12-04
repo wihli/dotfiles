@@ -16,9 +16,9 @@ it to.
 
 ## Launch in Pi
 
-For background work, call `background_agent` with `action: "start"`, a self-contained brief, and the task's working directory. Choose read access for investigation and edit access for scoped changes. Any task can be delegated directly. A named role is optional. Git edits use a separate checkout from HEAD or the specified commit. Supply any relevant uncommitted context. Report the job ID, workspace, and observed state. Use `status`, `result`, or `cancel` for that ID. Eric can inspect jobs with `/jobs` and choose the default directory with `/agent-root`. A blocked worker returns the action it needs to the owning chat.
+For background work, call `background_agent` with `action: "start"`, a self-contained task, a short `name`, and the working directory as `cwd`. The worker is a headless Pi session with the same tools, access and permission gate as the chat, but it cannot see the conversation, so put everything it needs in the task. A named role is optional: point the task at the role file when one fits. The footer and the panel above the input show progress, and the worker's final report arrives in the chat as a message. When the report names a post, ping or shared-environment change that the worker could not make, ask Eric once and run it yourself after he says yes. Use `stop` to end a worker and `takeover` to reopen its session in a new tmux window when Eric wants to continue it himself.
 
-Use the named work-inbox window for interactive takeover. Use `/review-watch` for session-local PR reminders. Ask before installing a watcher that outlives its session.
+Use `/review-watch` for session-local PR reminders. Ask before installing a watcher that outlives its session.
 
 ## Choose the role
 
