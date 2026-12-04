@@ -14,6 +14,12 @@ do not. Codex is the case that needs it: it spawns sub-agents as thread forks an
 agent definition files, and it will not delegate at all unless a skill or `AGENTS.md` asks
 it to.
 
+## Launch in Pi
+
+For background work, call `background_agent` with `action: "start"`, a self-contained brief, and the task's working directory. Choose read access for investigation and edit access for scoped changes. Any task can be delegated directly. A named role is optional. Git edits use a separate checkout from HEAD or the specified commit. Supply any relevant uncommitted context. Report the job ID, workspace, and observed state. Use `status`, `result`, or `cancel` for that ID. Eric can inspect jobs with `/jobs` and choose the default directory with `/agent-root`. A blocked worker returns the action it needs to the owning chat.
+
+Use the named work-inbox window for interactive takeover. Use `/review-watch` for session-local PR reminders. Ask before installing a watcher that outlives its session.
+
 ## Choose the role
 
 Never guess from the filename. List the directory, then read just the frontmatter of the
@@ -27,7 +33,7 @@ awk '/^---$/ { fence++; next } fence == 1' ~/.local/share/subagents/<name>.md
 If nothing fits the task, stop and write your own prompt. A role that half-matches steers
 the sub-agent worse than no role at all.
 
-## Spawn it
+## Launch in Codex
 
 Every agent shares this filesystem and working directory, so the child reads its own role
 file. Do not paste the body into the prompt; pass the path.
