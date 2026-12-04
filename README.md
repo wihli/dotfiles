@@ -42,6 +42,7 @@ The intended split is:
 - Shared skills: `skills/.local/share/skills/`
 - Shared subagents: `subagents/.local/share/subagents/`
 - Private overlays: `$SRC_DIR/wihli-dotfiles-private/{claude,codex,pi,skills,subagents,...}`
+- Shareable interactive setup prompt for adopting these harness optimizations on any machine/harness: `docs/agent-harness-setup-prompt.md`
 
 Treat repo paths as the source of truth. Installed home paths such as
 `~/.config/AGENTS.md`, `~/.local/share/skills/`, `~/.local/share/subagents/`,
