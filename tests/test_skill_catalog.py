@@ -13,18 +13,10 @@ class SkillCatalogTests(unittest.TestCase):
             "investigate-readonly", "log-analyze", "multi-mind", "research",
             "finalize", "next", "long-session", "north-star",
             "checkpoint", "session-notes", "create-portable-skill",
-            "explain-diff", "agent-research",
+            "explain-diff", "agent-research", "delegate", "logalyzer",
         ):
             with self.subTest(name=name):
                 self.assertFalse((SKILL_ROOT / name / "SKILL.md").exists())
-
-    def test_logalyzer_owns_the_xdg_project_log_workflow(self) -> None:
-        skill = (SKILL_ROOT / "logalyzer/SKILL.md").read_text()
-        reference = (SKILL_ROOT / "logalyzer/references/xdg-project-logs.md").read_text()
-
-        self.assertIn("references/xdg-project-logs.md", skill)
-        self.assertIn("XDG_STATE_HOME", reference)
-        self.assertNotIn("~/.claude", reference)
 
     def test_review_procedure_is_reachable_from_global_and_role(self) -> None:
         reference = (
@@ -44,20 +36,6 @@ class SkillCatalogTests(unittest.TestCase):
             "~/.local/share/agent-references/review-checklists.md",
             reference.read_text(),
         )
-
-    def test_delegate_skill_carries_the_cross_harness_spawn_contract(self) -> None:
-        # Codex reads no agent definition files and will not delegate unless a skill asks
-        # it to, so this skill is the only thing that makes the saved roles reachable there.
-        skill = (SKILL_ROOT / "delegate/SKILL.md").read_text()
-
-        self.assertIn("~/.local/share/subagents/", skill)
-        # A full-history fork refuses model overrides and hands the child context the role
-        # definitions do not expect.
-        self.assertIn('fork_turns="none"', skill)
-        # The roster must not be hardcoded here; it drifts every time an agent is added.
-        for agent in ("code-reviewer", "logalyzer"):
-            with self.subTest(agent=agent):
-                self.assertNotIn(agent, skill)
 
 
     # Codex renders the whole skill catalog into a 2 percent slice of the model

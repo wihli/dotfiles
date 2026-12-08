@@ -4,6 +4,14 @@ This file records agent assets (skills, subagents) that were removed, and why. U
 
 To restore a removed asset, find the commit that deleted it with `git log --diff-filter=D --oneline -- <path>`. Then run `git checkout <commit>^ -- <path>` and `./install.sh`.
 
+## 2026-12-08: Remove delegate, logalyzer (skill + subagent), and unused helper scripts
+
+Removed `skills/.local/share/skills/delegate/` — superseded by `thabto` for multi-model work and Pi's `background-agent` extension for background subagents.
+
+Removed `skills/.local/share/skills/logalyzer/` and `subagents/.local/share/subagents/logalyzer.md` — usage audit across Pi, Claude Code, and Codex showed zero real interactive invocations.
+
+Removed dead scripts `claude/.local/bin/claude-notify-watch` and `claude/.local/bin/claude-set-title` (left over from desktop notification and delayed title hooks retired on 2026-11-06) and unused `bin/.local/bin/gitpull-quiet`. Kept `bin/.local/bin/auth-check`.
+
 ## 2026-11-24: Slim global AGENTS.md; remove checkpoint, session-notes, create-portable-skill, explain-diff, and agent-research
 
 Rewrote `agents/.config/AGENTS.md` to separate four hard boundaries from soft working defaults and cut startup tokens by ~70%. Moved the Slack review-request pointer into `agents/.local/share/agent-references/writing.md`.
