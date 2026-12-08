@@ -1,152 +1,67 @@
 ---
 name: prompt-search
-description: Search prior Claude Code and Codex prompts and sessions. Use for finding an old conversation or where a topic was discussed before.
+description: Search prior Claude Code, Codex CLI, and Pi prompts and sessions. Use for finding an old conversation or where a topic was discussed before.
 ---
 
 # Prompt Search Skill
 
-Search across Claude Code + Codex CLI conversation history: $ARGUMENTS
+Search and inspect local conversation history across **Claude Code**, **Codex CLI**, and **Pi**: `$ARGUMENTS`
 
-Results are merged chronologically and tagged with their source tool.
+Use the bundled script `scripts/prompt_search.py` (resolved relative to this skill's directory, e.g. `~/.local/share/skills/prompt-search/scripts/prompt_search.py`) instead of hand-writing shell/Python snippets. Results are merged chronologically, tagged with `[claude]`, `[codex ]`, or `[pi    ]`, and filtered to interactive sessions by default (`--all` includes automated/background runs).
 
-## Storage layouts (reference)
-
-**Claude** (`~/.claude/`):
-- `history.jsonl` — flat user-prompt log: `{timestamp(ms), project, sessionId, display}` per line
-- `projects/<slug>/<session-uuid>.jsonl` — full per-session transcripts. Each line is one event with `type` (`user`/`assistant`/...); user/assistant events carry `{sessionId, timestamp(ISO), cwd, message:{role,content}}`. The top-level `__store.db` / `store.db` files are empty stubs — ignore them.
-
-**Codex** (`~/.codex/`):
-- `history.jsonl` — flat user-prompt log: `{session_id, ts(sec), text}` per line
-- `state_5.sqlite` — `threads(id, created_at, updated_at, cwd, title, first_user_message, rollout_path, ...)`
-- `sessions/YYYY/MM/DD/rollout-*.jsonl` — full session transcripts
-
-## Quick Search: User Prompts (both history files)
+## Quick Commands
 
 ```bash
-python3 -c "
-import json, os
-from datetime import datetime
-term = '$ARGUMENTS'.lower()
-rows = []
-# Claude — ts in ms
-p = os.path.expanduser('~/.claude/history.jsonl')
-if os.path.exists(p):
-    with open(p) as f:
-        for l in f:
-            if term in l.lower():
-                d = json.loads(l)
-                rows.append((
-                    d.get('timestamp', 0) / 1000,
-                    'claude',
-                    d.get('sessionId', '')[:8],
-                    d.get('project', '').split('/')[-1],
-                    d.get('display', '')[:100].replace('\n', ' '),
-                ))
-# Codex — ts in sec
-p = os.path.expanduser('~/.codex/history.jsonl')
-if os.path.exists(p):
-    with open(p) as f:
-        for l in f:
-            if term in l.lower():
-                d = json.loads(l)
-                rows.append((
-                    d.get('ts', 0),
-                    'codex',
-                    d.get('session_id', '')[:8],
-                    '',  # cwd not in codex history.jsonl; resolve via state_5.sqlite if needed
-                    d.get('text', '')[:100].replace('\n', ' '),
-                ))
-rows.sort()
-for ts, tool, sid, proj, disp in rows[-25:]:
-    when = datetime.fromtimestamp(ts)
-    print(f'{when:%Y-%m-%d %H:%M} | [{tool:6}] | {sid} | {proj:20} | {disp}')
-"
+SCRIPT=~/.local/share/skills/prompt-search/scripts/prompt_search.py
+
+# 1. Search user prompts across Claude, Codex, and Pi
+python3 "$SCRIPT" prompts "$ARGUMENTS"
+
+# 2. List recent interactive sessions (pass --all to include sdk-cli/exec/background runs)
+python3 "$SCRIPT" recent --limit 20
+
+# 3. Full-transcript search (assistant replies, code, tool output; skips Pi system prompts by default)
+python3 "$SCRIPT" deep "$ARGUMENTS"
+
+# 4. Read messages from a matching session (by ID prefix or JSONL file path)
+python3 "$SCRIPT" show SESSION_ID_PREFIX --tail 20
 ```
 
-## Recent Sessions (unified)
+Useful flags on `prompts`, `recent`, `deep`, and `show`:
+- `--tool claude,codex,pi` (default: `all`) — narrow to one or more tools
+- `--limit N` — cap rows returned
+- `--all` — include automated/background sessions (Claude `sdk-cli` / subagents, Codex `exec` / subagents, Pi `background:` sessions, and Pi system-prompt matches in `deep`)
+- `deep` also accepts `--regex` and `--case-sensitive`
+- `show` accepts `--roles user|assistant|both`, `--tail N` (`0` for full session), and `--max-chars N` (`0` for untruncated)
 
-```bash
-python3 -c "
-import json, os, glob, sqlite3
-from datetime import datetime
-rows = []
-# Claude — one JSONL per session under projects/<slug>/<uuid>.jsonl
-for f in glob.glob(os.path.expanduser('~/.claude/projects/*/*.jsonl')):
-    sid = os.path.splitext(os.path.basename(f))[0]
-    cwd, first_user, msg_count, last_ts = '', '', 0, None
-    try:
-        with open(f) as fh:
-            for line in fh:
-                try: d = json.loads(line)
-                except: continue
-                if d.get('type') not in ('user','assistant'): continue
-                msg_count += 1
-                ts = d.get('timestamp')
-                if ts: last_ts = ts
-                if not cwd: cwd = d.get('cwd','')
-                if not first_user and d.get('type') == 'user':
-                    m = d.get('message',{}).get('content','')
-                    if isinstance(m, list):
-                        m = next((p.get('text','') for p in m if p.get('type')=='text'), '')
-                    first_user = str(m)[:80].replace('\n',' ')
-    except: continue
-    if last_ts:
-        # parse ISO → epoch for unified sort
-        try: epoch = datetime.fromisoformat(last_ts.replace('Z','+00:00')).timestamp()
-        except: epoch = 0
-        rows.append((epoch, 'claude', sid[:8], msg_count, cwd or '', first_user))
-# Codex — threads table
-db = os.path.expanduser('~/.codex/state_5.sqlite')
-if os.path.exists(db):
-    c = sqlite3.connect(db).cursor()
-    for tid, updated, cwd, first in c.execute('''
-        SELECT id, updated_at, cwd, substr(first_user_message,1,80)
-        FROM threads ORDER BY updated_at DESC LIMIT 30
-    '''):
-        rows.append((updated, 'codex', tid[:8], 0, cwd or '', (first or '').replace('\n',' ')))
-rows.sort(reverse=True)
-for ts, tool, sid, msgs, cwd, extra in rows[:20]:
-    when = datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M') if ts else '----------- ----'
-    proj = cwd.split('/')[-1] if cwd else ''
-    msg_col = f'{msgs:4} msgs' if msgs else '  n/a    '
-    print(f'{when} | [{tool:6}] | {sid} | {msg_col} | {proj:20} | {extra[:60]}')
-"
-```
+## Storage Layouts (Reference)
 
-## Deep Search: full transcripts (assistant replies + tool output)
-
-`history.jsonl` only contains user prompts. To search assistant text, code, errors, etc., grep the transcript JSONLs from both tools:
-
-```bash
-# Claude transcripts
-echo "--- [claude] ---"
-rg -l --no-messages -F "$ARGUMENTS" ~/.claude/projects/ 2>/dev/null | head -10 | while read f; do
-    sid=$(basename "$f" .jsonl | cut -c1-8)
-    proj=$(basename "$(dirname "$f")" | sed 's/^-//; s/-/\//g')
-    when=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null)
-    echo "$when | [claude] | $sid | $proj"
-done
-
-# Codex transcripts
-echo "--- [codex] ---"
-rg -l --no-messages -F "$ARGUMENTS" ~/.codex/sessions/ 2>/dev/null | head -10 | while read f; do
-    sid=$(basename "$f" | sed 's/rollout-[0-9T-]*-//; s/\.jsonl$//' | cut -c1-8)
-    when=$(basename "$f" | sed -nE 's/^rollout-([0-9-]+)T([0-9]{2})-([0-9]{2})-([0-9]{2}).*/\1 \2:\3/p')
-    echo "$when | [codex ] | $sid | $f"
-done
-```
+- **Claude Code** (`~/.claude/`):
+  - `history.jsonl` — flat user-prompt log: `{timestamp(ms), project, sessionId, display}`
+  - `projects/<slug>/<session-uuid>.jsonl` — full transcripts; `user`/`assistant` events carry `{sessionId, timestamp(ISO), cwd, entrypoint, message:{role,content}}`, and `custom-title`/`ai-title` carry session titles. Subagent logs live under `projects/<slug>/<session-uuid>/subagents/`. Top-level `__store.db` / `store.db` are empty stubs.
+- **Codex CLI** (`~/.codex/`):
+  - `history.jsonl` — flat user-prompt log: `{session_id, ts(sec), text}`
+  - `state_5.sqlite` — `threads(id, created_at, updated_at, cwd, source, name, title, first_user_message, rollout_path, ...)` (`source IN ('cli','vscode')` are interactive; `exec` and JSON `subagent` rows are automated)
+  - `sessions/YYYY/MM/DD/rollout-*.jsonl` — full transcripts (`session_meta` header + `response_item` messages)
+- **Pi** (`~/.pi/agent/`):
+  - `sessions/--<encoded-cwd>--/<timestamp>_<session-id>.jsonl` — tree-structured v3 JSONL (no separate `history.jsonl`). Line 1 is `{"type":"session","id","timestamp","cwd"}`; display names live in `{"type":"session_info","name"}`; conversation turns are `{"type":"message","timestamp","message":{"role":"user"|"assistant"|"toolResult"|"system", "content":...}}`.
 
 ## Resume a Session
 
 ```bash
-# Claude
+# Claude Code
 claude --resume                       # interactive picker
-claude --resume SESSION_ID            # specific
+claude --resume SESSION_ID            # specific session
 claude --resume SESSION_ID --fork-session
 
-# Codex
-codex resume                          # interactive picker
-codex resume THREAD_ID                # specific
-# Open Codex rollout file directly:
-#   sqlite3 ~/.codex/state_5.sqlite "SELECT rollout_path FROM threads WHERE id LIKE 'PREFIX%';"
+# Codex CLI
+codex resume                          # interactive picker (--all ignores cwd filter)
+codex resume SESSION_ID               # specific session or name
+codex resume --last
+
+# Pi
+pi --resume                           # interactive picker
+pi --continue                         # most recent session in current directory
+pi --session SESSION_ID_OR_PATH       # open by full/partial ID or JSONL path
+pi --fork SESSION_ID_OR_PATH          # fork into current directory
 ```

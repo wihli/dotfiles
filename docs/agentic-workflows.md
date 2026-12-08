@@ -38,8 +38,9 @@ interactive setup prompt in [`agent-harness-setup-prompt.md`](./agent-harness-se
   (`Say "proceed" or ask a question`) instead of walls of text, holding off on
   decisions or drafts until shared understanding is built.
 - **[`prompt-search`](../skills/.local/share/skills/prompt-search/SKILL.md)** —
-  Searches prior local Claude Code and Codex conversation transcripts and prompt
-  logs chronologically to find past decisions, investigations, or commands.
+  Searches prior local Claude Code, Codex CLI, and Pi conversation transcripts
+  and prompt logs chronologically to find past decisions, investigations, or
+  commands.
 
 ### Subagents (`subagents/.local/share/subagents/`)
 - **[`code-reviewer.md`](../subagents/.local/share/subagents/code-reviewer.md)** —
