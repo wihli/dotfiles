@@ -6,7 +6,7 @@ This reference owns the procedure and finding requirements for ordinary and dele
 
 Identify the checkout, base, and head or uncommitted diff being reviewed. If the request leaves scope unclear, inspect the available changes and state the scope chosen. Recheck the current patch before delivering findings.
 
-Read the enclosing code and relevant callers or consumers, especially when a signature, schema, default, or shared lifecycle changes. Establish the intended outcome and relevant organizational constraints before judging consequential behavior or test coverage. Use an applicable context skill, such as `code-context`, when available; otherwise follow the relevant decisions, tickets, and callers directly. Separate accepted requirements from proposals and inference.
+Read the enclosing code and relevant callers or consumers, especially when a signature, schema, default, or shared lifecycle changes. When removing, renaming, or retiring an artifact, search the live codebase for remaining references to its identifier, human-facing display name, and kept companion files, and read any active repo-local review configs or domain skills at `HEAD`. Establish the intended outcome and relevant organizational constraints before judging consequential behavior or test coverage. Use an applicable context skill, such as `code-context`, when available; otherwise follow the relevant decisions, tickets, and callers directly. Separate accepted requirements from proposals and inference.
 
 Derive review scenarios from those expectations. If a missing decision changes the assessment, state it and continue the supported checks.
 
@@ -29,7 +29,7 @@ Before reporting a finding:
 
 1. Re-read the cited lines on the current patch, including the enclosing code. Quote the relevant source.
 2. Name a concrete input or state and the incorrect outcome it causes. For a security finding, also name the unsafe operation and the security condition it violates; step 3 then confirms no current guard breaks that chain.
-3. Check for counter-evidence in guards, callers, tests, and dependency behavior. State what was checked.
+3. Check for counter-evidence in guards, callers, tests, dependency behavior, and operational reality. Before rating a runtime condition (such as a race window, missing telemetry, rollout overlap, or trigger frequency) as High, Medium, or blocking, check how often and how that path actually runs — via prior rollout PRs, runbooks/docs, or live telemetry when available — and downgrade or drop findings that only trigger under rare, manually supervised, or previously accepted conditions. State what was checked.
 4. Confirm against the base behavior that this change introduces, activates, or worsens the failure mode before making a finding blocking; report pre-existing issues or sibling-PR conflicts as non-blocking context.
 
 Drop a candidate that does not meet these requirements. If an important concern remains unresolved, label it as a question and name the evidence needed. Agreement between reviewers helps prioritize investigation; it does not establish correctness.
