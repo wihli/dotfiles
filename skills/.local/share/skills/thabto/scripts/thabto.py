@@ -555,7 +555,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task-file", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--timeout", type=float, default=600, help="Seconds per invocation (default: 600).")
+    parser.add_argument("--timeout", type=float, default=900, help="Seconds per invocation (default: 900).")
     parser.add_argument("--participant", action="append", default=[], metavar="HARNESS:MODEL[:EFFORT]",
                         help=f"Repeatable. Harnesses: {', '.join(HARNESSES)}. Effort defaults to high.")
     parser.add_argument("--seed", type=int, default=None, help="Ring order seed (default: random, recorded).")

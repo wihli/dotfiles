@@ -33,7 +33,7 @@ python3 "<skill-directory>/scripts/thabto.py" \
   --codex-model "<codex-model>"
 ```
 
-Optional arguments: `--claude-effort`, `--codex-effort`, `--timeout` (seconds per invocation, default 600), `--seed` (ring order; random and recorded by default), and `--<harness>-executable` overrides. Executable overrides receive the same arguments as native CLIs; they are not a different test protocol.
+Optional arguments: `--claude-effort`, `--codex-effort`, `--timeout` (seconds per invocation, default 900), `--seed` (ring order; random and recorded by default), and `--<harness>-executable` overrides. Executable overrides receive the same arguments as native CLIs; they are not a different test protocol.
 
 For more than two participants, or a harness other than the default pair, replace the model flags with repeated `--participant HARNESS:MODEL[:EFFORT]` (for example `--participant claude-code:claude-opus-5-5 --participant codex:gpt-6.1-sol --participant codex:gpt-6-astra`). Known harnesses are listed in the driver's `--help`. Participants are named by harness (`claude`, `codex`, `codex-2`, …); those names appear in the run directory and in `run.json`, and the coordinator sees them only as letters until the verdict is recorded. The two forms cannot be mixed.
 

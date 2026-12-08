@@ -194,7 +194,7 @@ def parse_args():
     parser.add_argument("--claude-model", default="claude-opus-5-5")
     parser.add_argument("--codex-model", default="gpt-6.1-sol")
     parser.add_argument("--effort", default="high")
-    parser.add_argument("--timeout", type=float, default=600, help="Seconds per judge (default: 600).")
+    parser.add_argument("--timeout", type=float, default=900, help="Seconds per judge (default: 900).")
     parser.add_argument("--claude-executable", default="claude")
     parser.add_argument("--codex-executable", default="codex")
     args = parser.parse_args()
