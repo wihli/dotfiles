@@ -81,23 +81,20 @@ Here are the optimizations I want to evaluate and adapt to my workflow:
     on mid-session model switches (silent when unchanged, fail-open on error,
     opt-out via an env var like `AGENT_MODEL_PROMPT_DISABLE=1`).
 
-### 3. Sparse time-gap & context-switch anchor hook
+### 3. Sparse time-gap anchor hook
 - **Why:** Agents don't know whether 2 minutes or 2 days passed since the last
-  message, and humans juggling multiple parallel agent windows/panes suffer
-  cognitive re-entry friction when returning to a long wall of text.
+  message.
 - **What to set up:**
   - A lightweight, fail-open hook/extension (e.g. on `UserPromptSubmit` + `Stop`
     in Claude/Codex, or `before_agent_start` / `input` in Pi) that tracks
     per-session last-activity timestamps locally and emits sparse, informational
     context only when useful:
     - **Session start:** one-line local timestamp anchor.
-    - **Short idle (<15m, same day):** emit nothing (zero noise).
-    - **Context-switch gap (>=15m, configurable):** note elapsed time and remind
-      the agent that I likely just context-switched in from another window, so
-      lead with a **3-line decision card** (Status / 1-line recommendation /
-      exact next action to approve or reject) before supporting details.
-    - **Long gap (>=6h or next day):** also note that external state (git
-      branches, CI, PRs, chat threads) may have changed since last activity.
+    - **Short idle (<1h, same day):** emit nothing (zero noise).
+    - **Medium gap (>=1h or next day):** note the current local time and elapsed
+      duration since last activity.
+    - **Long gap (>=6h):** also note that external state (git branches, CI, PRs,
+      chat threads) may have changed since last activity.
 
 ### 4. Spinning-loop guard (consecutive tool-failure detector)
 - **Why:** Agents occasionally get stuck retrying failing commands or edits,
@@ -122,11 +119,10 @@ Here are the optimizations I want to evaluate and adapt to my workflow:
       environment mutations; no unapproved external posts, messages, reviews, or
       pings (drafts only until approved); no secret leaks or guardrail bypasses;
       distinguish verified facts from inference.
-    - **Working defaults:** lead with concise, self-contained answers and 3-line
-      decision cards for async/approval turns; don't pause to ask "Continue?"
-      inside already-approved safe local scope (only pause at hard boundaries or
-      real scope forks); prefer small changes that fit/extend existing repo
-      abstractions and surface non-obvious tradeoffs.
+    - **Working defaults:** lead with concise, self-contained answers; don't
+      pause to ask "Continue?" inside already-approved safe local scope (only
+      pause at hard boundaries or real scope forks); prefer small changes that
+      fit/extend existing repo abstractions and surface non-obvious tradeoffs.
     - **On-demand references:** keep style guides, code-review checklists, and
       delegation routing tables in separate files read only when relevant rather
       than preloaded every turn.

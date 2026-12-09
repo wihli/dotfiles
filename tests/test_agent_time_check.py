@@ -47,8 +47,8 @@ class AgentTimeCheckTests(unittest.TestCase):
             self.assertIn("session start", out["additionalContext"])
             self.assertIn("2026-11-25 09:00", out["additionalContext"])
 
-            # 10 minutes later on the same day -> silent
-            t1 = t0 + dt.timedelta(minutes=10)
+            # 45 minutes later on the same day -> silent (under 1 hour)
+            t1 = t0 + dt.timedelta(minutes=45)
             second = MOD.process_hook(
                 {"hook_event_name": "UserPromptSubmit", "session_id": "s1"},
                 agent="claude",
@@ -56,67 +56,6 @@ class AgentTimeCheckTests(unittest.TestCase):
                 directory=state_dir,
             )
             self.assertIsNone(second)
-
-    def test_context_switch_gap_emits_decision_card_hint_and_respects_env(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = Path(tmp)
-            t0 = dt.datetime(2026, 11, 25, 9, 0, tzinfo=PST)
-            MOD.process_hook(
-                {"hook_event_name": "Stop", "session_id": "cs1"},
-                agent="claude",
-                now=t0,
-                directory=state_dir,
-            )
-
-            # 14 minutes later -> still silent
-            t_under = t0 + dt.timedelta(minutes=14)
-            self.assertIsNone(
-                MOD.process_hook(
-                    {"hook_event_name": "UserPromptSubmit", "session_id": "cs1"},
-                    agent="claude",
-                    now=t_under,
-                    directory=state_dir,
-                )
-            )
-
-            # 15 minutes later -> emits time anchor + context-switch hint, no external-state warning
-            t_switch = t_under + dt.timedelta(minutes=15)
-            switched = MOD.process_hook(
-                {"hook_event_name": "UserPromptSubmit", "session_id": "cs1"},
-                agent="claude",
-                now=t_switch,
-                directory=state_dir,
-            )
-            self.assertIsNotNone(switched)
-            switch_text = switched["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("~15m since last activity", switch_text)
-            self.assertIn("3-line decision card", switch_text)
-            self.assertNotIn("External state", switch_text)
-
-            # Custom higher threshold via env var suppresses 20m gap
-            t_20m = t_switch + dt.timedelta(minutes=20)
-            suppressed = MOD.process_hook(
-                {"hook_event_name": "UserPromptSubmit", "session_id": "cs1"},
-                agent="claude",
-                now=t_20m,
-                directory=state_dir,
-                environ={"AGENT_TIME_CHECK_CONTEXT_SWITCH_MINUTES": "30"},
-            )
-            self.assertIsNone(suppressed)
-
-            # Setting env var to 0 disables context-switch hint even on 2h anchor
-            t_2h = t_20m + dt.timedelta(hours=2)
-            disabled = MOD.process_hook(
-                {"hook_event_name": "UserPromptSubmit", "session_id": "cs1"},
-                agent="claude",
-                now=t_2h,
-                directory=state_dir,
-                environ={"AGENT_TIME_CHECK_CONTEXT_SWITCH_MINUTES": "0"},
-            )
-            self.assertIsNotNone(disabled)
-            disabled_text = disabled["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("~2h since last activity", disabled_text)
-            self.assertNotIn("3-line decision card", disabled_text)
 
     def test_stop_hook_updates_timestamp_without_emitting_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,7 +97,7 @@ class AgentTimeCheckTests(unittest.TestCase):
                 directory=state_dir,
             )
 
-            # 2 hours later -> brief anchor + context-switch hint, no staleness cue
+            # 2 hours later -> brief anchor, no staleness cue or formatting hint
             t_mid = t0 + dt.timedelta(hours=2)
             mid = MOD.process_hook(
                 {"hook_event_name": "UserPromptSubmit", "session_id": "s3"},
@@ -169,10 +108,10 @@ class AgentTimeCheckTests(unittest.TestCase):
             self.assertIsNotNone(mid)
             mid_text = mid["hookSpecificOutput"]["additionalContext"]
             self.assertIn("~2h since last activity", mid_text)
-            self.assertIn("3-line decision card", mid_text)
+            self.assertNotIn("3-line decision card", mid_text)
             self.assertNotIn("External state", mid_text)
 
-            # 8 hours after that -> anchor + soft staleness cue + context-switch hint
+            # 8 hours after that -> anchor + soft staleness cue, no formatting hint
             t_long = t_mid + dt.timedelta(hours=8)
             long_res = MOD.process_hook(
                 {"hook_event_name": "UserPromptSubmit", "session_id": "s3"},
@@ -185,7 +124,7 @@ class AgentTimeCheckTests(unittest.TestCase):
             self.assertIn("~8h since last activity", long_text)
             self.assertIn("External state", long_text)
             self.assertIn("if relevant to the current request", long_text)
-            self.assertIn("3-line decision card", long_text)
+            self.assertNotIn("3-line decision card", long_text)
 
     def test_midnight_rollover_emits_brief_anchor_even_under_one_hour(self) -> None:
         local_tz = dt.datetime.now().astimezone().tzinfo
@@ -277,7 +216,6 @@ class PiTimeCheckExtensionTests(unittest.TestCase):
         script = f"""
         import {{
           buildTimeCheckNote,
-          contextSwitchGapMs,
           findLastActivityMs,
         }} from {json.dumps(str(PI_EXTENSION))};
 
@@ -291,8 +229,7 @@ class PiTimeCheckExtensionTests(unittest.TestCase):
 
         const lastMs = findLastActivityMs(entries);
         const sessionStart = buildTimeCheckNote(t0, undefined, {{ timeZone: tz }});
-        const shortGap = buildTimeCheckNote(t0 + 10 * 60_000, lastMs, {{ timeZone: tz }});
-        const switchGap = buildTimeCheckNote(t0 + 20 * 60_000, lastMs, {{ timeZone: tz }});
+        const shortGap = buildTimeCheckNote(t0 + 20 * 60_000, lastMs, {{ timeZone: tz }});
         const mediumGap = buildTimeCheckNote(t0 + 2 * 3600_000, lastMs, {{ timeZone: tz }});
         const longGap = buildTimeCheckNote(t0 + 8 * 3600_000, lastMs, {{ timeZone: tz }});
         const dayChange = buildTimeCheckNote(
@@ -300,30 +237,14 @@ class PiTimeCheckExtensionTests(unittest.TestCase):
           Date.parse("2026-11-26T07:45:00Z"), // 23:45 PST previous day
           {{ timeZone: tz }},
         );
-        const disabledSwitch = buildTimeCheckNote(t0 + 20 * 60_000, lastMs, {{
-          timeZone: tz,
-          contextSwitchMs: contextSwitchGapMs({{ AGENT_TIME_CHECK_CONTEXT_SWITCH_MINUTES: "0" }}),
-        }});
-        const customSwitch = buildTimeCheckNote(t0 + 20 * 60_000, lastMs, {{
-          timeZone: tz,
-          contextSwitchMs: contextSwitchGapMs({{ AGENT_TIME_CHECK_CONTEXT_SWITCH_MINUTES: "30" }}),
-        }});
-        const disabledMedium = buildTimeCheckNote(t0 + 2 * 3600_000, lastMs, {{
-          timeZone: tz,
-          contextSwitchMs: null,
-        }});
 
         console.log(JSON.stringify({{
           lastMatchesT0: lastMs === t0,
           sessionStart,
           shortGap: shortGap ?? null,
-          switchGap,
           mediumGap,
           longGap,
           dayChange,
-          disabledSwitch: disabledSwitch ?? null,
-          customSwitch: customSwitch ?? null,
-          disabledMedium,
         }}));
         """
         out = self.run_node(script)
@@ -331,22 +252,15 @@ class PiTimeCheckExtensionTests(unittest.TestCase):
         self.assertIn("session start", out["sessionStart"])
         self.assertIn("2026-11-25 09:00", out["sessionStart"])
         self.assertIsNone(out["shortGap"])
-        self.assertIn("~20m since last activity", out["switchGap"])
-        self.assertIn("3-line decision card", out["switchGap"])
-        self.assertNotIn("External state", out["switchGap"])
         self.assertIn("~2h since last activity", out["mediumGap"])
-        self.assertIn("3-line decision card", out["mediumGap"])
+        self.assertNotIn("3-line decision card", out["mediumGap"])
         self.assertNotIn("External state", out["mediumGap"])
         self.assertIn("~8h since last activity", out["longGap"])
         self.assertIn("External state", out["longGap"])
-        self.assertIn("3-line decision card", out["longGap"])
+        self.assertNotIn("3-line decision card", out["longGap"])
         self.assertIn("2026-11-26 00:15", out["dayChange"])
         self.assertIn("~30m since last activity", out["dayChange"])
-        self.assertIn("3-line decision card", out["dayChange"])
-        self.assertIsNone(out["disabledSwitch"])
-        self.assertIsNone(out["customSwitch"])
-        self.assertIn("~2h since last activity", out["disabledMedium"])
-        self.assertNotIn("3-line decision card", out["disabledMedium"])
+        self.assertNotIn("3-line decision card", out["dayChange"])
 
     def test_pi_extension_handler_ignores_custom_messages_and_hides_display(self) -> None:
         script = f"""

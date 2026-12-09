@@ -1,29 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const CONTEXT_SWITCH_GAP_MS = 15 * 60 * 1000;
 const SHORT_GAP_MS = 60 * 60 * 1000;
 const LONG_GAP_MS = 6 * 60 * 60 * 1000;
-
-const CONTEXT_SWITCH_HINT =
-	"User likely just context-switched in from another tmux window — " +
-	"lead with a 3-line decision card (what changed / 1-line recommendation / exact next action) before details.";
-
-export function contextSwitchGapMs(
-	env: Record<string, string | undefined> = process.env,
-): number | null {
-	const raw = env.AGENT_TIME_CHECK_CONTEXT_SWITCH_MINUTES;
-	if (raw === undefined || raw.trim() === "") {
-		return CONTEXT_SWITCH_GAP_MS;
-	}
-	const minutes = Number(raw.trim());
-	if (!Number.isFinite(minutes)) {
-		return CONTEXT_SWITCH_GAP_MS;
-	}
-	if (minutes <= 0) {
-		return null;
-	}
-	return minutes * 60 * 1000;
-}
 
 export interface TimeCheckBranchEntry {
 	type?: string;
@@ -100,7 +78,6 @@ export function buildTimeCheckNote(
 	options: {
 		shortGapMs?: number;
 		longGapMs?: number;
-		contextSwitchMs?: number | null;
 		timeZone?: string;
 	} = {},
 ): string | undefined {
@@ -115,14 +92,11 @@ export function buildTimeCheckNote(
 
 	const shortGapMs = options.shortGapMs ?? SHORT_GAP_MS;
 	const longGapMs = options.longGapMs ?? LONG_GAP_MS;
-	const contextSwitchMs =
-		options.contextSwitchMs === undefined ? CONTEXT_SWITCH_GAP_MS : options.contextSwitchMs;
 	const dayChanged =
 		localCalendarDay(now, options.timeZone) !==
 		localCalendarDay(new Date(previousMs), options.timeZone);
-	const isContextSwitch = contextSwitchMs !== null && elapsed >= contextSwitchMs;
 
-	if (elapsed < shortGapMs && !dayChanged && !isContextSwitch) {
+	if (elapsed < shortGapMs && !dayChanged) {
 		return undefined;
 	}
 
@@ -133,9 +107,6 @@ export function buildTimeCheckNote(
 			"External state like PRs, CI, git branches, or Slack may have changed if relevant to the current request.",
 		);
 	}
-	if (isContextSwitch) {
-		parts.push(CONTEXT_SWITCH_HINT);
-	}
 	return `[${parts.join(" ")}]`;
 }
 
@@ -145,9 +116,7 @@ export default function timeCheckExtension(pi: ExtensionAPI) {
 			if (event.messageType !== "user") return undefined;
 			const branch = ctx.sessionManager.getBranch() as readonly TimeCheckBranchEntry[];
 			const previousMs = findLastActivityMs(branch);
-			const note = buildTimeCheckNote(Date.now(), previousMs, {
-				contextSwitchMs: contextSwitchGapMs(),
-			});
+			const note = buildTimeCheckNote(Date.now(), previousMs);
 			if (!note) return undefined;
 			return {
 				message: {

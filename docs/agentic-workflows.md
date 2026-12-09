@@ -17,7 +17,7 @@ interactive setup prompt in [`agent-harness-setup-prompt.md`](./agent-harness-se
   source of truth installed for Claude Code, Codex, and Pi. Separates four
   non-negotiable hard boundaries (no unapproved infra/prod mutations, no
   unapproved external posts/pings, no secret leaks, honest evidence) from soft
-  working defaults (decision cards, no unnecessary "Continue?" pauses,
+  working defaults (clear self-contained answers, no unnecessary "Continue?" pauses,
   cost-aware delegation, pre-push cross-model diff review).
 - **[`agents/.config/agent-model-prompts/`](../agents/.config/agent-model-prompts/)**
   — Glob-mapped per-tier guidance (`fast`, `balanced`, `frontier`) injected
@@ -56,8 +56,8 @@ live in [`pi/.pi/agent/extensions/`](../pi/.pi/agent/extensions/):
 - **`model-prompt`** (`agent-model-prompt` / `model-prompt.ts`) — Injects the
   active model tier's short guidance profile on session start and model switch.
 - **`time-check`** (`agent-time-check` / `time-check.ts`) — Emits sparse local
-  time anchors and a context-switch reminder to lead with a 3-line decision card
-  after >=15m away.
+  time anchors on session start, >=1h gaps (or day change), and a staleness note
+  after >=6h away.
 - **`spin-guard`** (`agent-spin-guard` / `spin-guard.ts`) — Nudges the agent to
   pause and change strategy after consecutive failing tool calls.
 - **`background-agent`** (`pi/.pi/agent/extensions/background-agent/`) — Starts
