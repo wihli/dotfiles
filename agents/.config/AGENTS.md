@@ -28,6 +28,7 @@ Treat these as judgment calls, not rigid rules — scale them to the stakes of t
 Read these only when the task matches (do not preload):
 
 - **Code reviews:** `~/.local/share/agent-references/code-review.md` (which links to `review-checklists.md` for infra changes).
+- **Design, spec, & proposal reviews:** `~/.local/share/agent-references/design-review.md`.
 - **Writing posted under Eric's name** (PRs, review comments, Slack, Jira, formatted docs, diagrams): `~/.local/share/agent-references/writing.md` — read only the relevant section.
 - **Editing global instructions, skills, or subagents:** edit sources under `$SRC_DIR/wihli-dotfiles` or `$SRC_DIR/wihli-dotfiles-private`, then run `$SRC_DIR/wihli-dotfiles/install.sh` (see those repos' `AGENTS.md`).
 - **Coordinating subagents / worker routing:** `~/.local/share/agent-references/coordinator-session.md`.

@@ -378,7 +378,12 @@ def prompt_for(stage, task, own="", peer="", workspace=""):
         instruction = "Attempt the task independently. Give your answer, supporting evidence, and limitations."
         material = ""
     elif stage == "review":
-        instruction = "Review the peer's answer against the task and sources. Identify concrete errors or omissions. Explain corrections. If none, say so."
+        instruction = (
+            "Review the peer's answer against the task and sources. Identify concrete errors or omissions. "
+            "If you agree with the peer's top-line verdict on a design or proposal, test the strongest case "
+            "against it first (checking its status-quo baseline timeline, flipping its key assumption, and "
+            "testing the cheapest repair) before concluding. Explain corrections. If none, say so."
+        )
         material = "\n# Peer answer to review\n" + peer
     else:
         instruction = "Reconsider your answer using the review. Return a complete final answer. Briefly explain accepted corrections and any rejected criticism. You may retain your answer if supported."

@@ -3,6 +3,7 @@
 !bin/.local/
 !bin/.local/bin/
 !bin/.local/bin/agent-notify-ready
+!agents/.local/
 !skills/.local/
 !subagents/.local/
 !claude/.local/
