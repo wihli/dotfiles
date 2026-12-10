@@ -47,6 +47,7 @@ The intended split is:
 
 - **Full workflow catalog & shareable blueprints:** [`docs/agentic-workflows.md`](docs/agentic-workflows.md) — summarizes all active public skills, subagents, Pi extensions, and on-demand references, plus a generic copy-paste prompt for adopting higher-level workflow patterns (work inbox + tmux spawner, background watchers, style-feedback loop, cross-repo hub, etc.).
 - **Harness optimization setup prompt:** [`docs/agent-harness-setup-prompt.md`](docs/agent-harness-setup-prompt.md) — interactive copy-paste prompt for adopting the low-level harness optimizations (300K compaction, per-model-tier prompts, sparse time checks, spin guard, cost-aware routing, safety boundaries).
+- **Standalone decision-review prompt:** [`docs/decision-review-prompt.md`](docs/decision-review-prompt.md) — short copy-paste prompt for importing just the on-demand `decision-review.md` habits and agreeing-peer check.
 
 Treat repo paths as the source of truth. Installed home paths such as
 `~/.config/AGENTS.md`, `~/.local/share/skills/`, `~/.local/share/subagents/`,
