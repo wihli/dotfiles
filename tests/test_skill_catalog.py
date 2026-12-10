@@ -36,17 +36,17 @@ class SkillCatalogTests(unittest.TestCase):
             "~/.local/share/agent-references/review-checklists.md",
             reference.read_text(),
         )
-        design_ref = (
-            REPO_ROOT / "agents/.local/share/agent-references/design-review.md"
+        decision_ref = (
+            REPO_ROOT / "agents/.local/share/agent-references/decision-review.md"
         )
-        self.assertTrue(design_ref.is_file())
+        self.assertTrue(decision_ref.is_file())
         for entrypoint in (
             REPO_ROOT / "agents/.config/AGENTS.md",
             SUBAGENT_ROOT / "code-reviewer.md",
         ):
-            with self.subTest(design_entrypoint=entrypoint):
+            with self.subTest(decision_entrypoint=entrypoint):
                 self.assertIn(
-                    "~/.local/share/agent-references/design-review.md",
+                    "~/.local/share/agent-references/decision-review.md",
                     entrypoint.read_text(),
                 )
 

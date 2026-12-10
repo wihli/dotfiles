@@ -25,17 +25,17 @@ interactive setup prompt in [`agent-harness-setup-prompt.md`](./agent-harness-se
 - **[`agents/.local/share/agent-references/`](../agents/.local/share/agent-references/)**
   — Loaded on demand instead of every turn:
   - `code-review.md` — Scoped, live-checkout review procedure and severity/evidence rules.
-  - `design-review.md` — Standard of proof for `kill`/`blocker` verdicts on architecture specs, RFCs, and proposals (same-clock status-quo replay, assumption flip, and cheapest repair).
+  - `decision-review.md` — Judgment habits for recommending for or against a design, proposal, tradeoff, tool, or workflow change (compare real with real, test what would flip the call, try the smallest fix before rejecting, stress-test agreement).
   - `writing.md` — Reader-first structure and tone defaults for PRs, chat, issues, and docs.
   - `typography.md` — Visual hierarchy and readability rules for documents and HTML.
 
 ### Skills (`skills/.local/share/skills/`)
 - **[`thabto`](../skills/.local/share/skills/thabto/SKILL.md)** (*Two Heads Are Better Than One*) —
   Runs independent Claude and Codex attempts in isolated git worktrees, followed
-  by mutual peer review (with an anti-echo-chamber check requiring agreeing
-  reviewers to stress-test design/proposal verdicts against the status-quo
-  timeline, key assumptions, and cheapest repair), revision, and synthesis.
-  Used for high-stakes investigations, reviews, and design decisions.
+  by mutual peer review (when a reviewer agrees with a peer's main conclusion,
+  it first tests the strongest reason they might both be wrong against the
+  sources), revision, and synthesis. Used for high-stakes investigations,
+  reviews, and design decisions.
 - **[`walkthrough`](../skills/.local/share/skills/walkthrough/SKILL.md)** —
   Explains a PR, bug, codebase, or topic from zero context in 1–2 sentence beats
   (`Say "proceed" or ask a question`) instead of walls of text, holding off on
@@ -220,31 +220,35 @@ Before creating anything, please:
     hook in the private overlay that reviews outgoing commits for sensitive or
     work-specific details before allowing a push to the public remote.
 
-### 9. Standard of proof for design/proposal reviews (anti-echo-chamber check)
-- **Problem:** On architecture specs, RFCs, and workflow proposals, agents tend
-  to apply a one-way burden of proof — putting the proposal on trial while
-  silently comparing it against an idealized, instantaneous, zero-cost status
-  quo. Even in multi-agent peer review, two critics that share that blind spot
-  will rubber-stamp each other's `kill` verdict instead of challenging it.
+### 9. Decision-review habits (fair comparisons & anti-echo-chamber)
+- **Problem:** When asked "should we do X?" or asked to review a proposal,
+  agents tend to examine one option closely while taking the other on faith —
+  picking a proposal apart against an idealized status quo, or praising a new
+  idea while ignoring what it costs to adopt. When two models share that blind
+  spot in peer review, agreement just reinforces it.
 - **Pattern:**
-  - Keep a short, domain-neutral on-demand reference file (e.g.
-    `design-review.md`) pointed to by a single line in global `AGENTS.md` (and
-    any reviewer subagent) so regular coding turns pay zero extra tokens.
-  - Require three checks before an objection can carry a `kill` or `blocker`
-    verdict (otherwise report it as a constraint or open question):
-    1. **Same-clock baseline & replay:** Trace the decisive case from the same
-       trigger on one shared wall clock under (a) observed status quo (real
-       retries, delays, escape hatches), (b) the proposal, and (c) the smallest
-       credible alternative, labeling unmeasured timings as `assumed baseline`.
-    2. **Assumption flip:** Flip the single assumption most likely to reverse
-       the verdict and state what follows under each branch.
-    3. **Cheapest repair:** Name the smallest change to the proposal that
-       answers the objection while preserving its value; only `kill` if the
-       proposal still loses after that repair.
-  - In any multi-agent peer-review or debate prompt, add one anti-echo-chamber
-    sentence: if a reviewer *agrees* with its peer's top-line verdict on a
-    design or proposal, it must test the strongest case against it using those
-    three checks before concluding.
+  - Keep a short on-demand reference file (`decision-review.md`) pointed to by
+    one line in global `AGENTS.md` (with the core rule right in the pointer:
+    *compare against how things actually work today, not how they're supposed
+    to*) so normal coding turns pay almost no token cost.
+  - Name four concrete judgment moves as habits scaled to the stakes — not a
+    mandatory checklist:
+    1. **Compare real with real:** walk the concrete case the call leans on
+       most through today (including waiting, manual workarounds, and failures
+       people stopped noticing) vs. the proposal, crediting what today does
+       well.
+    2. **Find what would change your mind:** test another plausible value for
+       the key assumption, or make the call conditional on it with the check
+       that would settle it.
+    3. **Try to fix it before rejecting it:** when one detail sinks a useful
+       idea, find the smallest fix that keeps the benefit; reject only if it
+       still loses with its best fix.
+    4. **When you agree, look harder:** before agreeing with another reviewer
+       or model, test the strongest reason you might both be wrong against the
+       evidence.
+  - Report only the reasoning that moved the answer (avoiding checklist
+    theater), and add move 4 as one sentence in any multi-agent peer-review
+    prompt.
 
 ---
 

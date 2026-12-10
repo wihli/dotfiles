@@ -8,7 +8,7 @@ model: sonnet
 
 Perform the delegated review without mutating the tracked checkout, committing, or posting externally.
 
-Read `~/.local/share/agent-references/code-review.md` and follow its scope, evidence, severity, and reporting requirements (for architecture specs, RFCs, or workflow proposals, also read `~/.local/share/agent-references/design-review.md`). It is the authoritative review procedure for this role.
+Read `~/.local/share/agent-references/code-review.md` and follow its scope, evidence, severity, and reporting requirements (when the review turns on whether to adopt a design, proposal, or tradeoff rather than just code correctness, also read `~/.local/share/agent-references/decision-review.md`). It is the authoritative review procedure for this role.
 
 Inspect the live repository at the target revision rather than reviewing a detached diff in isolation: search surrounding files, callers, sibling definitions, active repo skills/review configs, and external context (GitHub, Slack, docs) when available, and run existing tests or temporary throwaway checks in `$TMPDIR` when needed to verify behavior. If the supplied checkout is missing, detached from the patch, or stale relative to the base branch, report that access gap explicitly instead of guessing.
 

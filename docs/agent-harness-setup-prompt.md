@@ -10,7 +10,7 @@ fit your tools, and implement only the ones you want.
 > `bin/.local/bin/agent-model-prompt`, `bin/.local/bin/agent-time-check`,
 > `bin/.local/bin/agent-spin-guard`, `agents/.config/agent-model-prompts/`,
 > `agents/.config/AGENTS.md`,
-> `agents/.local/share/agent-references/design-review.md`, and
+> `agents/.local/share/agent-references/decision-review.md`, and
 > `pi/.pi/agent/extensions/`.
 
 ---
@@ -126,9 +126,8 @@ Here are the optimizations I want to evaluate and adapt to my workflow:
       pause at hard boundaries or real scope forks); prefer small changes that
       fit/extend existing repo abstractions and surface non-obvious tradeoffs.
     - **On-demand references:** keep style guides, code-review checklists,
-      design/proposal review standards (see #8 below), and delegation routing
-      tables in separate files read only when relevant rather than preloaded
-      every turn.
+      decision-review habits (see #8 below), and delegation routing tables in
+      separate files read only when relevant rather than preloaded every turn.
 
 ### 6. Cost-aware model & effort routing (workhorse defaults, frontier gates)
 - **Why:** Most interactive turns are routine edits, lookups, and steering loops
@@ -157,32 +156,42 @@ Here are the optimizations I want to evaluate and adapt to my workflow:
     defects, repo rule violations, and duplicated helpers that already exist in
     the codebase.
 
-### 8. Design & proposal review standard of proof (on-demand + anti-echo-chamber)
-- **Why:** When reviewing architecture specs, RFCs, or workflow proposals,
-  models often apply a one-way burden of proof — attacking the proposal while
-  comparing it against an imaginary, instantaneous, zero-cost status quo. Even
-  multi-agent peer reviews fall into an echo chamber when both models share
-  that blind spot. In blind replay testing, adding a short 3-check standard of
-  proof surfaced realistic status-quo timelines and repairs without softening
-  `kill` verdicts on genuinely bad proposals.
+### 8. Fair comparisons when recommending for or against something
+- **Why:** Ask an agent "should we do X?" or have it review a proposal, and it
+  tends to examine one option closely while taking the other on faith. As a
+  critic it picks the proposal apart while assuming today's way works smoothly;
+  as an advocate it pictures the new thing working cleanly while skipping what
+  it costs to get there. A second agent often shares the same blind spot, so
+  agreement tells you less than it seems. Telling an agent to "think carefully"
+  or "consider the status quo" does nothing because it already thinks it did;
+  naming specific judgment moves does.
 - **What to set up:**
   - A short on-demand reference file (e.g.
-    `~/.local/share/agent-references/design-review.md`, referenced by a single
-    line in `AGENTS.md` and any reviewer subagent) requiring three checks before
-    any objection can carry a `kill` or `blocker` verdict:
-    1. **Same-clock baseline & replay:** trace the decisive case from the same
-       trigger on one shared wall clock across (a) observed status quo (real
-       retries, delays, escape hatches), (b) the proposal, and (c) the smallest
-       credible alternative, labeling unmeasured timings as `assumed baseline`.
-    2. **Assumption flip:** change the single assumption most likely to reverse
-       the verdict and trace both branches.
-    3. **Cheapest repair:** name the smallest fix to the proposal that answers
-       the objection while keeping its useful behavior; only `kill` if it still
-       loses after that repair.
-  - If I use multi-agent peer review or debate prompts, add one sentence to the
-    review stage: when agreeing with a peer's top-line verdict on a design or
-    proposal, test the strongest case against it using those three checks before
-    concluding.
+    `~/.local/share/agent-references/decision-review.md`), pointed to by one
+    line in my global instructions (which doubles as the short default:
+    *compare against how things actually work today, not how they're supposed
+    to*) so ordinary coding turns pay almost zero context cost.
+  - Frame four concrete moves as habits to apply in proportion to the stakes —
+    not a mandatory checklist or form to fill out:
+    1. **Compare real with real:** walk the concrete case the recommendation
+       leans on most through each option, including what actually happens today
+       (waiting, manual workarounds, and failures people stopped noticing), and
+       crediting what today already does well.
+    2. **Find what would change your mind:** name the key assumption the call
+       depends on, test another plausible value (or make the call conditional
+       on it and say what would settle it).
+    3. **Try to fix it before rejecting it:** when one detail sinks an
+       otherwise useful idea, look for the smallest change that keeps its
+       benefit; reject the idea only if it still loses with its best fix.
+    4. **When you agree, look harder:** before agreeing with another reviewer
+       or model, test the strongest reason you might both be wrong against the
+       evidence.
+  - Report only the reasoning that moved the answer (requiring every step to be
+    printed produces boilerplate theater), distinguishing verified facts from
+    assumptions.
+  - If I use multi-agent peer review or debate prompts, add move 4 as one
+    sentence in the review stage so agreeing reviewers stress-test their shared
+    conclusion before signing off.
 
 ### 9. Safety & approval boundaries (tiered, fail-closed where it matters)
 - **Why:** Blocking every local read/edit causes approval fatigue ("Continue?"
