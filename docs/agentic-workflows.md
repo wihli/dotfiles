@@ -25,14 +25,17 @@ interactive setup prompt in [`agent-harness-setup-prompt.md`](./agent-harness-se
 - **[`agents/.local/share/agent-references/`](../agents/.local/share/agent-references/)**
   — Loaded on demand instead of every turn:
   - `code-review.md` — Scoped, live-checkout review procedure and severity/evidence rules.
+  - `design-review.md` — Standard of proof for `kill`/`blocker` verdicts on architecture specs, RFCs, and proposals (same-clock status-quo replay, assumption flip, and cheapest repair).
   - `writing.md` — Reader-first structure and tone defaults for PRs, chat, issues, and docs.
   - `typography.md` — Visual hierarchy and readability rules for documents and HTML.
 
 ### Skills (`skills/.local/share/skills/`)
 - **[`thabto`](../skills/.local/share/skills/thabto/SKILL.md)** (*Two Heads Are Better Than One*) —
   Runs independent Claude and Codex attempts in isolated git worktrees, followed
-  by mutual peer review, revision, and synthesis. Used for high-stakes
-  investigations, reviews, and design decisions.
+  by mutual peer review (with an anti-echo-chamber check requiring agreeing
+  reviewers to stress-test design/proposal verdicts against the status-quo
+  timeline, key assumptions, and cheapest repair), revision, and synthesis.
+  Used for high-stakes investigations, reviews, and design decisions.
 - **[`walkthrough`](../skills/.local/share/skills/walkthrough/SKILL.md)** —
   Explains a PR, bug, codebase, or topic from zero context in 1–2 sentence beats
   (`Say "proceed" or ask a question`) instead of walls of text, holding off on
@@ -216,6 +219,32 @@ Before creating anything, please:
   - Have the installer point the public repo's `core.hooksPath` to a `pre-push`
     hook in the private overlay that reviews outgoing commits for sensitive or
     work-specific details before allowing a push to the public remote.
+
+### 9. Standard of proof for design/proposal reviews (anti-echo-chamber check)
+- **Problem:** On architecture specs, RFCs, and workflow proposals, agents tend
+  to apply a one-way burden of proof — putting the proposal on trial while
+  silently comparing it against an idealized, instantaneous, zero-cost status
+  quo. Even in multi-agent peer review, two critics that share that blind spot
+  will rubber-stamp each other's `kill` verdict instead of challenging it.
+- **Pattern:**
+  - Keep a short, domain-neutral on-demand reference file (e.g.
+    `design-review.md`) pointed to by a single line in global `AGENTS.md` (and
+    any reviewer subagent) so regular coding turns pay zero extra tokens.
+  - Require three checks before an objection can carry a `kill` or `blocker`
+    verdict (otherwise report it as a constraint or open question):
+    1. **Same-clock baseline & replay:** Trace the decisive case from the same
+       trigger on one shared wall clock under (a) observed status quo (real
+       retries, delays, escape hatches), (b) the proposal, and (c) the smallest
+       credible alternative, labeling unmeasured timings as `assumed baseline`.
+    2. **Assumption flip:** Flip the single assumption most likely to reverse
+       the verdict and state what follows under each branch.
+    3. **Cheapest repair:** Name the smallest change to the proposal that
+       answers the objection while preserving its value; only `kill` if the
+       proposal still loses after that repair.
+  - In any multi-agent peer-review or debate prompt, add one anti-echo-chamber
+    sentence: if a reviewer *agrees* with its peer's top-line verdict on a
+    design or proposal, it must test the strongest case against it using those
+    three checks before concluding.
 
 ---
 
