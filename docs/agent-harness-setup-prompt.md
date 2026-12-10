@@ -84,15 +84,29 @@ Here are the optimizations I want to evaluate and adapt to my workflow:
     opt-out via an env var like `AGENT_MODEL_PROMPT_DISABLE=1`).
 
 ### 3. Sparse time-gap anchor hook
-- **Why:** Agents don't know whether 2 minutes or 2 days passed since the last
-  message.
+- **Why:** Most CLI harnesses (Pi, Claude Code, OpenCode, Gemini CLI, and
+  default Codex CLI) either omit time of day or only inject a date so they
+  don't bust KV prompt caching on resumes or midnight rollovers — which means
+  the agent can't tell whether 2 minutes or 12 hours passed since the last
+  message. Meanwhile, stamping *every* user message with a ticking clock adds
+  noise and can even cause models to stop early on long tasks (e.g. Roo Code
+  had to make its per-turn timestamp opt-out). Appending a sparse anchor on the
+  user turn preserves the cached prefix while staying silent during active
+  back-and-forth turns.
+- **Check your harness first:** Skip or scale this back if your harness already
+  injects per-turn timestamps (e.g. Cline, Roo Code) or if you prefer a
+  built-in option like Codex CLI's opt-in `current_time_reminder` feature
+  (note that built-in reminders still don't compute elapsed idle time or warn
+  about stale external state).
 - **What to set up:**
   - A lightweight, fail-open hook/extension (e.g. on `UserPromptSubmit` + `Stop`
-    in Claude/Codex, or `before_agent_start` / `input` in Pi) that tracks
-    per-session last-activity timestamps locally and emits sparse, informational
-    context only when useful:
+    in Claude/Codex, or `before_agent_start` / `input` in Pi) that appends to
+    the user turn (never mutating the system prompt), tracks per-session
+    last-activity timestamps locally, and emits sparse, informational context
+    only when useful:
     - **Session start:** one-line local timestamp anchor.
-    - **Short idle (<1h, same day):** emit nothing (zero noise).
+    - **Short idle (<1h, same day):** emit nothing (zero noise, no ticking
+      clock).
     - **Medium gap (>=1h or next day):** note the current local time and elapsed
       duration since last activity.
     - **Long gap (>=6h):** also note that external state (git branches, CI, PRs,
