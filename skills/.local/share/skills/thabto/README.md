@@ -45,11 +45,11 @@ Each stage starts a fresh process for each participant. A failed or timed-out pa
 | Claude Code | Claude | Auto permission mode, default tool set; no MCP servers |
 | Codex | OpenAI | `workspace-write` sandbox with network and built-in web search; escalations go to the configured automatic reviewer (`--approve-for-me`); no MCP servers |
 | OpenCode | OpenAI only (`openai/…`) | `thabto-child` agent in `harness/opencode.json` (read, glob, grep, list, edit, bash, webfetch, websearch; task and question denied). OpenCode cannot limit writes to the worktree; the rules do |
-| Pi | OpenAI (`openai-codex/…`) or Gemini through GitHub Copilot (`github-copilot/gemini-…`) | Tools read, bash, edit, write, grep, find, ls; no web tool; no extensions |
+| Pi | OpenAI (`openai-codex/…`) or Gemini through GitHub Copilot (`github-copilot/gemini-…`) | Tools read, bash, edit, write, grep, find, ls; no web tool; only the bundled deadline extension for Gemini. On the first turn in the final 20% (up to 120 seconds), tools turn off so it can report evidence and gaps before the hard timeout. |
 
 Claude runs only in Claude Code, because Anthropic's terms limit Claude subscription sign-in to Anthropic's own apps. The driver rejects a Claude model on OpenCode or Pi, and it removes Anthropic credentials from the environment of those harnesses.
 
-The default pair is `claude-opus-5-5` and `gpt-6.1-sol` at `high` effort. For a hard task, ask for the frontier pair (`fable` and `gpt-6-astra`); `xhigh` is the effort ceiling. To run more than two participants, or to compare harnesses with the same model, ask for specific participants, for example "use thabto with codex, opencode, and pi on gpt-6.1-sol". For a review or design task where you want more issues surfaced, add Gemini 4 Argon as a third head: ask for a Pi participant on `github-copilot/gemini-4-argon`; Pi must be signed in to GitHub Copilot. A third head adds claims to check; it does not settle disputes, because a two-to-one split is not evidence.
+The default pair is `claude-opus-5-5` and `gpt-6.1-sol` at `high` effort. For a hard task, ask for the frontier pair (`fable` and `gpt-6-astra`); `xhigh` is the effort ceiling. To run more than two participants, or to compare harnesses with the same model, ask for specific participants, for example "use thabto with codex, opencode, and pi on gpt-6.1-sol". Gemini is an opt-in third opinion only. To include it, ask for a Pi participant on `github-copilot/gemini-4-carbon`; Pi must be signed in to GitHub Copilot. A third head adds claims to check; it does not settle disputes, because a two-to-one split is not evidence.
 
 ## Read the scoreboard
 

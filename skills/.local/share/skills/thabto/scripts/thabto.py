@@ -136,23 +136,30 @@ def opencode_answer(folder):
 
 
 def pi_command(executable, model, effort, folder, readonly=False, writable_roots=()):
-    # The prompt arrives on stdin. Pi gets its full tool set; extensions, skills, and
-    # templates stay off so the child is the plain harness.
-    return [executable, "-p", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates",
+    extra = []
+    if model.startswith("github-copilot/gemini-"):
+        extra = ["-e", str(SKILL_DIR / "harness/pi-deadline.ts")]
+    return [executable, "-p", "--no-session", "--no-extensions", *extra, "--no-skills", "--no-prompt-templates",
             "--tools", "read,bash,edit,write,grep,find,ls", "--mode", "json", "--model", f"{model}:{effort}"]
 
 
 def pi_answer(folder):
     # Pi streams deltas, then a message_end carrying the whole assistant message.
     final = None
+    settled = False
     for event in jsonl_events(folder):
+        if event.get("type") == "agent_settled":
+            settled = not event.get("aborted")
         message = event.get("message") or {}
         if event.get("type") == "message_end" and message.get("role") == "assistant":
             final = message
+            settled = False
     if final is None:
         raise ValueError("Pi produced no assistant message; inspect stdout.log.")
     if final.get("stopReason") == "error":
         raise ValueError(f"Pi reported an error: {str(final.get('errorMessage'))[:300]}; inspect stdout.log.")
+    if not settled or final.get("stopReason") != "stop":
+        raise ValueError("Pi returned an incomplete response; inspect stdout.log.")
     return "\n".join(block.get("text", "") for block in final.get("content") or []
                      if isinstance(block, dict) and block.get("type") == "text")
 
@@ -205,6 +212,9 @@ def invoke(participant, stage, prompt, args, run, cancelled, record):
     for key in harness["strip_env"]:
         env.pop(key, None)
     env.update(harness["env"])
+    if participant["harness"] == "pi" and participant["model"].startswith("github-copilot/gemini-"):
+        reserve = min(120, args.timeout * 0.2)
+        env["THABTO_FINISH_AT_MS"] = str(int((time.time() + args.timeout - reserve) * 1000))
     record.update(started_at=utc_now(), finished_at=None, seconds=None, exit_code=None, outcome=None)
     started = time.monotonic()
     try:

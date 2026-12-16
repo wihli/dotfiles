@@ -29,6 +29,8 @@ prompt = sys.stdin.read()
 stage = prompt.split("# Stage: ", 1)[1].splitlines()[0]
 print(json.dumps({"args": args, "cwd": os.getcwd(),
     "child": os.environ.get("THABTO_CHILD"),
+    "remaining": (int(os.environ["THABTO_FINISH_AT_MS"]) / 1000 - time.time()
+                  if "THABTO_FINISH_AT_MS" in os.environ else None),
     "claude_token": "CLAUDE_CODE_OAUTH_TOKEN" in os.environ,
     "opencode_config": os.environ.get("OPENCODE_CONFIG")}), file=sys.stderr)
 if "STALL" in prompt:
@@ -65,6 +67,11 @@ elif provider == "opencode":
 elif provider == "pi":
     print(json.dumps({"type": "session", "id": "s1", "version": 1}))
     print(json.dumps({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "q"}]}}))
+    if "PI_TOOL_ONLY" in prompt:
+        print(json.dumps({"type": "message_end", "message": {"role": "assistant", "stopReason": "toolUse",
+            "content": [{"type": "text", "text": "interim narration"}]}}))
+        print(json.dumps({"type": "agent_settled", "aborted": False}))
+        sys.exit(0)
     if "PI_ERROR" in prompt:
         print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [],
             "stopReason": "error", "errorMessage": "synthetic pi error"}}))
@@ -72,6 +79,8 @@ elif provider == "pi":
     print(json.dumps({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop",
         "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": answer}]}}))
     print(json.dumps({"type": "agent_end"}))
+    if "PI_TRUNCATED" not in prompt:
+        print(json.dumps({"type": "agent_settled", "aborted": "PI_ABORTED" in prompt}))
 else:
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "interim"}}))
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}}))
@@ -403,6 +412,8 @@ class ThabtoTests(unittest.TestCase):
         pi = json.loads((run / "attempt/pi/stderr.log").read_text())
         for flag in ("-p", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates"):
             self.assertIn(flag, pi["args"])
+        self.assertNotIn("-e", pi["args"])
+        self.assertIsNone(pi["remaining"])
         self.assertNotIn("--offline", pi["args"])
         self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,bash,edit,write,grep,find,ls")
         self.assertEqual(pi["args"][pi["args"].index("--mode") + 1], "json")
@@ -420,7 +431,10 @@ class ThabtoTests(unittest.TestCase):
 
     def test_harness_reported_errors_drop_only_that_participant(self):
         for marker, name, token in (("OC_ERROR", "opencode", "OpenCode reported an error"),
-                                    ("PI_ERROR", "pi", "Pi reported an error")):
+                                    ("PI_ERROR", "pi", "Pi reported an error"),
+                                    ("PI_TRUNCATED", "pi", "incomplete response"),
+                                    ("PI_ABORTED", "pi", "incomplete response"),
+                                    ("PI_TOOL_ONLY", "pi", "incomplete response")):
             with self.subTest(name=name):
                 result = self.multi_harness(marker)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -431,24 +445,55 @@ class ThabtoTests(unittest.TestCase):
                 self.assertEqual(len(metadata["final_answers"]), 2)
                 self.assertNotIn(name, metadata["final_answers"])
 
+    def test_pi_deadline_preserves_investigation_and_overflow_recovery(self):
+        script = """
+import assert from "node:assert/strict";
+import deadline from "./harness/pi-deadline.ts";
+const hooks = {};
+const tools = [];
+process.env.THABTO_FINISH_AT_MS = "1000";
+let now = 999;
+Date.now = () => now;
+deadline({ on: (name, fn) => hooks[name] = fn, setActiveTools: names => tools.push(names) });
+const messages = [{ role: "user", content: "task" }];
+hooks.turn_start();
+assert.equal(hooks.context({ messages }), undefined);
+assert.deepEqual(tools, []);
+const compact = { reason: "threshold", willRetry: false };
+assert.equal(hooks.session_before_compact(compact), undefined);
+now = 1000;
+hooks.turn_start();
+assert.deepEqual(tools, [[]]);
+const result = hooks.context({ messages });
+assert.equal(messages.length, 1);
+assert.match(result.messages[1].content, /final answer/);
+hooks.turn_end({ message: { stopReason: "stop" }, toolResults: [] });
+assert.deepEqual(hooks.session_before_compact(compact), { cancel: true });
+assert.equal(hooks.session_before_compact({ reason: "overflow", willRetry: true }), undefined);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script], cwd=SKILL, check=True)
+
     def test_pi_runs_gemini_through_github_copilot(self):
         command = [sys.executable, str(DRIVER), "--task-file", str(self.task), "--workspace", str(self.workspace),
                    "--timeout", "30", "--seed", "3",
-                   "--participant", "codex:test-codex", "--participant", "pi:github-copilot/gemini-4-argon",
+                   "--participant", "codex:test-codex", "--participant", "pi:github-copilot/gemini-4-carbon",
                    "--codex-executable", str(self.root / "codex fake"), "--pi-executable", str(self.root / "pi fake")]
         result = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
         run, metadata = self.latest_metadata()
         pi = json.loads((run / "attempt/pi/stderr.log").read_text())
-        self.assertEqual(pi["args"][pi["args"].index("--model") + 1], "github-copilot/gemini-4-argon:high")
+        self.assertEqual(pi["args"][pi["args"].index("--model") + 1], "github-copilot/gemini-4-carbon:high")
         self.assertEqual(pi["args"][pi["args"].index("--tools") + 1], "read,bash,edit,write,grep,find,ls")
         self.assertFalse(pi["claude_token"])
+        self.assertIn("--no-extensions", pi["args"])
+        self.assertEqual(Path(pi["args"][pi["args"].index("-e") + 1]), SKILL / "harness/pi-deadline.ts")
+        self.assertTrue(19 < pi["remaining"] <= 24)
         self.assertEqual(set(metadata["final_answers"]), {"codex", "pi"})
 
     def test_opencode_and_pi_accept_only_authorized_models(self):
-        for spec in ("opencode:anthropic/claude-opus-5-5", "opencode:github-copilot/gemini-4-argon",
+        for spec in ("opencode:anthropic/claude-opus-5-5", "opencode:github-copilot/gemini-4-carbon",
                      "pi:anthropic/claude-opus-5-5", "pi:gpt-6-sol", "pi:github-copilot/claude-opus-5-5",
-                     "pi:google/gemini-4-argon"):
+                     "pi:google/gemini-4-carbon"):
             with self.subTest(spec=spec):
                 command = [sys.executable, str(DRIVER), "--task-file", str(self.task), "--workspace", str(self.workspace),
                            "--participant", "codex:test-codex", "--participant", spec,
