@@ -21,6 +21,7 @@ cd ~/dotfiles
 | `codex` | Codex-specific runtime hooks |
 | `fish` | Fish shell config |
 | `git` | .gitconfig |
+| `git-macos` | GitHub HTTPS Keychain notification on macOS |
 | `pi` | Shared Pi global extensions |
 | `skills` | Shared agent skills in XDG layout |
 | `starship` | Prompt config |
@@ -118,3 +119,20 @@ stow -t ~ bash
 # Uninstall
 stow -D -t ~ bash
 ```
+
+## GitHub Keychain notices on macOS
+
+The macOS install selects Apple's osxkeychain helper for github.com HTTPS.
+Before each lookup, `github-credential-notice` prints context to stderr,
+records it locally, and requests a banner if `terminal-notifier` is installed.
+Run `github-credential-notice --history` for the last 20 requests. The file
+`${XDG_STATE_HOME:-~/.local/state}/git-credentials/requests.log` is append-only
+until you clear it. It can contain private project names and thread IDs.
+The notifier has no access to Git's credential input. It infers the operation
+and repo from parent processes and looks up Codex nicknames locally when
+possible. A tmux pane can be stale. Treat all labels as hints, never proof
+that a request is authorized. A request does not imply a successful read.
+
+SSH, direct Keychain calls, GitHub CLI, and overrides that reset Git's
+helper list are outside this notice. To disable it, unstow `git-macos`
+with `stow -D --no-folding -t ~ git-macos` (the next install restores it).

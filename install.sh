@@ -197,6 +197,10 @@ for pkg in bin claude codex pi agents skills subagents bash doom fish git starsh
     stow --no-folding --ignore='__pycache__' --ignore='\.pytest_cache' -t ~ "$pkg"
 done
 
+if [[ "$(uname)" == Darwin ]]; then
+    stow --no-folding -t ~ git-macos
+fi
+
 # Ensure ~/.bashrc sources ~/.bashrc.d/ (works with devcontainer-managed .bashrc)
 BASHRC_HOOK='# Source drop-in configs from ~/.bashrc.d/
 if [ -d "$HOME/.bashrc.d" ]; then

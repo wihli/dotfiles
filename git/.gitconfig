@@ -2,6 +2,9 @@
 	email = eric.ihli@vanta.com
 	name = Eric Ihli
 
+[include]
+	path = ~/.config/git/github.inc
+
 [init]
 	defaultBranch = main
 
