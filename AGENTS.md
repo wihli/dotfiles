@@ -15,6 +15,7 @@ The install flow stows the public repo first, then overlays private packages whe
 
 - Shared installed agent instructions live at `agents/.config/AGENTS.md`
 - Shared per-model prompt profiles live under `agents/.config/agent-model-prompts/` (stowed to `~/.config/agent-model-prompts/`)
+- On macOS, `git-macos/.config/git/github.inc` configures the GitHub HTTPS Keychain notice. Test only with dummy helpers.
 - Shared helper commands live under `bin/.local/bin/`
 - Claude-specific runtime config lives under `claude/.claude/`
 - Codex-specific runtime hooks live under `codex/.codex/`
