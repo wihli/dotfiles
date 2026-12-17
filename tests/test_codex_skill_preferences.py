@@ -9,13 +9,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class CodexSkillPreferencesTests(unittest.TestCase):
-    def run_merge(self, source, target):
+    def run_merge(self, source, target, *optional):
         installer = (REPO_ROOT / 'install.sh').read_text()
         marker = "<<'PY_CODEX_SKILLS'\n"
         if marker not in installer:
             self.fail("Codex skill preference merger is missing")
         code = installer.split(marker, 1)[1].split('\nPY_CODEX_SKILLS', 1)[0]
-        return subprocess.run([sys.executable, '-', str(source), str(target)],
+        return subprocess.run([sys.executable, '-', str(source), str(target), *optional],
                               input=code, text=True, capture_output=True)
 
     def test_preferences_preserve_user_settings_and_are_repeatable(self):
@@ -49,6 +49,46 @@ class CodexSkillPreferencesTests(unittest.TestCase):
             self.assertEqual(self.run_merge(source, target).returncode, 0)
             self.assertEqual(tomllib.loads(target.read_text())['skills']['config'],
                              [{'name': 'other', 'enabled': False}])
+
+    def test_delegation_is_scoped_repeatable_and_removable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs, target, grants = [Path(tmp) / f for f in ("skills", "config", "policy")]
+            prefs.write_text("")
+            grants.write_text('Only "reviewed" drafts.\nRequire verification.')
+            original = ('sandbox_mode = "workspace-write"\n[auto_review]\n'
+                        '  policy = "Keep local rules.\\n" # local\n[other]\npolicy = "untouched"\n')
+            target.write_text(original)
+            def merge():
+                result = self.run_merge(prefs, target, grants)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return target.read_text()
+            first = merge()
+            self.assertEqual(first, merge())
+            self.assertIn('# local', first)
+            data = tomllib.loads(first)
+            self.assertEqual(data['other']['policy'], 'untouched')
+            self.assertEqual(data['sandbox_mode'], 'workspace-write')
+            self.assertIn(grants.read_text(), data['auto_review']['policy'])
+            grants.write_text('Revised permission')
+            replaced = merge()
+            self.assertEqual(replaced.count('Revised permission'), 1)
+            self.assertNotIn('Require verification', replaced)
+            grants.unlink()
+            self.assertTrue(merge().startswith(original))
+
+    def test_delegation_does_not_enable_review_or_replace_malformed_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs, target, grants = [Path(tmp) / f for f in ("skills", "config", "policy")]
+            prefs.write_text("")
+            grants.write_text("Test permission")
+            target.write_text('model = "existing"\n')
+            self.assertEqual(self.run_merge(prefs, target, grants).returncode, 0)
+            self.assertNotIn("auto_review", tomllib.loads(target.read_text()))
+            for broken in ('"<!-- BEGIN wihli-dotfiles delegation -->"', '"""a\nb"""'):
+                original = '[auto_review]\npolicy = ' + broken + '\n'
+                target.write_text(original)
+                self.assertNotEqual(self.run_merge(prefs, target, grants).returncode, 0)
+                self.assertEqual(target.read_text(), original)
 
     def test_invalid_preferences_leave_existing_config_intact(self):
         invalid = [

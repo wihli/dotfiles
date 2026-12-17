@@ -77,6 +77,13 @@ in `~/.codex/config.toml`, preserving other settings. Set a skill entry to
 `enabled = true` or remove it from the source to end an exclusion, then reinstall
 and start a fresh Codex session. Synced skill files stay owned by their provider.
 
+Optional private `agents/.config/agent-delegation.md` holds standing permissions.
+The installer appends them to generated AGENTS.md and manages a marked block
+inside an existing Codex `[auto_review]` table alongside local policy. Use a
+single-line TOML policy string. Removing the file and reinstalling removes the
+block. This requires the private skill preferences file and does not enable a
+reviewer or change sandbox settings. Restart sessions to load changes.
+
 Skill directories and supporting files keep the Stow-managed overlay layout.
 After both overlays are installed, `install.sh` replaces only dotfiles-owned
 `SKILL.md` links with generated regular files so Codex can discover them. An
