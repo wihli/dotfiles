@@ -8,7 +8,13 @@ Identify the checkout, base, and head or uncommitted diff being reviewed. If the
 
 Read the enclosing code and relevant callers or consumers, especially when a signature, schema, default, or shared lifecycle changes. When removing, renaming, or retiring an artifact, search the live codebase for remaining references to its identifier, human-facing display name, and kept companion files, and read any active repo-local review configs or domain skills at `HEAD`. Establish the intended outcome and relevant organizational constraints before judging consequential behavior or test coverage. Use an applicable context skill, such as `code-context`, when available; otherwise follow the relevant decisions, tickets, and callers directly. Separate accepted requirements from proposals and inference.
 
-Derive review scenarios from those expectations. If a missing decision changes the assessment, state it and continue the supported checks.
+For independent review, give the reviewer the original problem, the motivating example, and any explicit scope limits. Leave out the author's rationale and earlier verdicts so the reviewer can assess the solution independently.
+
+Before opening a PR or recommending readiness, try to find one realistic case where every test passes and the user still encounters the original problem. Check nearby paths that can produce the same outcome, including ones the patch deliberately leaves unchanged. A test that preserves an exclusion proves what the code does. Check the request or intended behavior to decide whether that exclusion is justified.
+
+Respect explicit scope limits. If an uncovered case matters to the requested outcome, explain how to reproduce it and why it belongs in scope. If intent is unclear, raise a focused question and continue the supported checks.
+
+Consider what an experienced maintainer might know that the diff leaves out. When history could change the assessment, start with a few commit subjects or PR summaries around the behavior, including related components outside the diff. Follow promising leads into decisions or narrow patches and check whether the rationale still holds. Stop when further reading is unlikely to change the review. A coordinator can delegate a costly investigation and ask for just the evidence that matters.
 
 ## Focus the review
 
